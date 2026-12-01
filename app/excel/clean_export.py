@@ -223,6 +223,16 @@ def _normalise_archive(payload: bytes) -> bytes:
     return out.getvalue()
 
 
+def strip_metadata(wb) -> None:
+    """Public name for the research exporter: every xlsx this app emits is stripped."""
+    _strip_metadata(wb)
+
+
+def normalise_archive(payload: bytes) -> bytes:
+    """Public name for the research exporter and the blinded packet."""
+    return _normalise_archive(payload)
+
+
 def to_bytes(
     rows: Iterable[ExportRow],
     *,

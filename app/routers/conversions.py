@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import unicodedata
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -10,6 +9,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app import runner, settings_store
+from app.blinding import ascii_filename as _ascii_filename
 from app.config import MAX_SEGMENTS, MAX_UPLOAD_BYTES
 from app.db import get_db
 from app.excel import clean_export
@@ -68,9 +68,6 @@ def _latest_run(session: Session, conversion_id: int) -> Run | None:
     ).first()
 
 
-def _ascii_filename(name: str) -> str:
-    folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
-    return "".join(c if c.isalnum() or c in "-_." else "_" for c in folded) or "tk"
 
 
 @router.get("/")
