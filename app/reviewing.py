@@ -23,7 +23,14 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import FLAG_VALUES, Conversion, Requirement, RequirementFlag, Segment
+from app.models import (
+    FLAG_VALUES,
+    Conversion,
+    MissingNote,
+    Requirement,
+    RequirementFlag,
+    Segment,
+)
 
 # Uppercase, short, no spaces. Normalising rather than rejecting a lowercase "r1" keeps
 # the three reviewers from accidentally creating six reviewer codes between them.
@@ -173,13 +180,102 @@ def set_flag(
 def reviewer_codes(session: Session, conversion: Conversion) -> list[str]:
     """Every code that has left a mark on this conversion, for the author's own views.
 
-    Deliberately not reachable from anything a reviewer renders.
+    A reviewer who flagged nothing but wrote one "Puuduv nõue" still reviewed the draft,
+    and a reviewer who only started the timer still spent the minutes, so all three
+    tables are asked. Deliberately not reachable from anything a reviewer renders.
     """
-    codes = set(
+    codes: set[str] = set()
+    for column, model in (
+        (RequirementFlag.reviewer_code, RequirementFlag),
+        (MissingNote.reviewer_code, MissingNote),
+    ):
+        codes.update(
+            session.scalars(select(column).where(model.conversion_id == conversion.id))
+        )
+    return sorted(code for code in codes if code)
+
+
+# --- "Puuduv nõue" ---------------------------------------------------------------------
+#
+# A reviewer who finds a requirement the TK does not contain writes it down here. It
+# becomes a per-reviewer `MissingNote` and never a row in the draft (SPEC s15): a row
+# added in flag-only mode would change the artefact the other two engineers are judging,
+# and would land in the clean TK as though the model had produced it.
+
+# A missed requirement needs a sentence or two to describe, so this is longer than a
+# flag's note - but it is still a note, not a drafted TK row.
+MAX_MISSING_CHARS = 1000
+
+
+class InvalidMissingNote(ValueError):
+    """Carries the Estonian message the router returns."""
+
+
+def normalise_missing_text(raw: str | None) -> str:
+    text = " ".join((raw or "").split())
+    if not text:
+        raise InvalidMissingNote("Kirjuta, milline nõue puudub.")
+    if len(text) > MAX_MISSING_CHARS:
+        raise InvalidMissingNote(
+            f"Märkus on liiga pikk ({len(text)} märki). Lubatud kuni {MAX_MISSING_CHARS}."
+        )
+    return text
+
+
+def missing_notes(session: Session, conversion: Conversion, code: str) -> list[MissingNote]:
+    """This reviewer's own notes, oldest first. Never anyone else's."""
+    return list(
         session.scalars(
-            select(RequirementFlag.reviewer_code).where(
-                RequirementFlag.conversion_id == conversion.id
+            select(MissingNote)
+            .where(
+                MissingNote.conversion_id == conversion.id,
+                MissingNote.reviewer_code == code,
             )
+            .order_by(MissingNote.created_at, MissingNote.id)
         )
     )
-    return sorted(code for code in codes if code)
+
+
+def add_missing_note(
+    session: Session, conversion: Conversion, code: str, raw: str
+) -> MissingNote:
+    note = MissingNote(
+        conversion_id=conversion.id,
+        reviewer_code=code,
+        text=normalise_missing_text(raw),
+    )
+    session.add(note)
+    session.flush()
+    return note
+
+
+def delete_missing_note(session: Session, note_id: int, code: str) -> MissingNote | None:
+    """Only the reviewer who wrote it can remove it, and only their own copy.
+
+    Returns None when there is nothing of theirs under that id, so the router can answer
+    404 without revealing that the note exists and belongs to someone else.
+    """
+    note = session.get(MissingNote, note_id)
+    if note is None or note.reviewer_code != code:
+        return None
+    session.delete(note)
+    session.flush()
+    return note
+
+
+def missing_notes_by_reviewer(
+    session: Session, conversion: Conversion
+) -> dict[str, list[MissingNote]]:
+    """Every reviewer's notes, for the author's own views and the research export.
+
+    Deliberately not reachable from anything a reviewer renders.
+    """
+    out: dict[str, list[MissingNote]] = {}
+    rows = session.scalars(
+        select(MissingNote)
+        .where(MissingNote.conversion_id == conversion.id)
+        .order_by(MissingNote.reviewer_code, MissingNote.created_at, MissingNote.id)
+    )
+    for note in rows:
+        out.setdefault(note.reviewer_code, []).append(note)
+    return out

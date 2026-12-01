@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app import reviewing
 from app.db import get_db
-from app.models import Conversion, Requirement
+from app.models import Conversion, MissingNote, Requirement
 from app.web import SESSION_REVIEWER_KEY, render, session_of
 
 router = APIRouter()
@@ -84,6 +84,9 @@ def hinda_context(session: Session, conversion: Conversion, code: str) -> dict:
         "flags": reviewing.flags_for(session, conversion, code),
         "flag_labels": reviewing.FLAG_LABELS,
         "max_note_chars": reviewing.MAX_NOTE_CHARS,
+        "missing_notes": reviewing.missing_notes(session, conversion, code),
+        "max_missing_chars": reviewing.MAX_MISSING_CHARS,
+        "missing_error": None,
     }
 
 
@@ -211,3 +214,69 @@ def set_flag(
 
     stored = reviewing.set_flag(session, requirement, code, flag, note)
     return _row_response(request, session, requirement, code, stored)
+
+
+# --- "Puuduv nõue" ---------------------------------------------------------------------
+
+
+def _missing_response(
+    request: Request,
+    session: Session,
+    conversion: Conversion,
+    code: str,
+    error: str | None = None,
+    status_code: int = 200,
+):
+    return render(
+        request,
+        "partials/hinda_missing.html",
+        {
+            "conversion": conversion,
+            "reviewer_mode": True,
+            "reviewer_code": code,
+            "missing_notes": reviewing.missing_notes(session, conversion, code),
+            "max_missing_chars": reviewing.MAX_MISSING_CHARS,
+            "missing_error": error,
+        },
+        status_code=status_code,
+    )
+
+
+@router.post("/k/{conversion_id}/puuduv")
+def add_missing_note(
+    request: Request,
+    conversion_id: int,
+    tekst: str = Form(""),
+    session: Session = Depends(get_db),
+):
+    """A requirement the reviewer says the TK is missing.
+
+    It becomes a note against (conversion, reviewer_code) and never a TK row - that is
+    the whole point of flag-only mode. A row added here would change the artefact the
+    other two engineers are judging and would travel into the clean TK as though the
+    model had written it.
+    """
+    conversion = _get_conversion(session, conversion_id)
+    code = reviewer_code(request)
+    if not code:
+        return Response(
+            status_code=200, headers={"HX-Redirect": f"/k/{conversion.id}/hinda"}
+        )
+    try:
+        reviewing.add_missing_note(session, conversion, code, tekst)
+    except reviewing.InvalidMissingNote as exc:
+        return _missing_response(request, session, conversion, code, str(exc))
+    return _missing_response(request, session, conversion, code)
+
+
+@router.post("/puuduv/{note_id}/kustuta")
+def delete_missing_note(request: Request, note_id: int, session: Session = Depends(get_db)):
+    """Removing one's own note, for the typo. Another reviewer's note is a 404: the
+    answer must not reveal that it exists and belongs to someone else."""
+    code = reviewer_code(request)
+    note = session.get(MissingNote, note_id)
+    conversion_id = note.conversion_id if note is not None else None
+    if not code or reviewing.delete_missing_note(session, note_id, code) is None:
+        raise HTTPException(status_code=404, detail="Märkust ei leitud")
+    conversion = _get_conversion(session, conversion_id)
+    return _missing_response(request, session, conversion, code)
