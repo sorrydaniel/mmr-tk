@@ -23,7 +23,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Conversion, Requirement, Segment
+from app.models import FLAG_VALUES, Conversion, Requirement, RequirementFlag, Segment
 
 # Uppercase, short, no spaces. Normalising rather than rejecting a lowercase "r1" keeps
 # the three reviewers from accidentally creating six reviewer codes between them.
@@ -72,3 +72,114 @@ def segments(session: Session, conversion: Conversion) -> list[Segment]:
             .order_by(Segment.order)
         )
     )
+
+
+# --- flags -----------------------------------------------------------------------------
+
+# The three states of SPEC s15. "Empty" is the absence of a row rather than a stored
+# value: a reviewer who said nothing about a row and a reviewer who cleared a flag are
+# the same judgement, and the export has to be able to tell both from a deliberate one.
+FLAG_LABELS = {
+    "VALE": "vale",
+    "VAJAB_MUUTMIST": "vajab muutmist",
+}
+
+# "An optional short note" (SPEC s15). Long enough for a sentence of reasoning, short
+# enough that it stays a flag annotation rather than a rewrite of the row - which is
+# what Paranda mode is for.
+MAX_NOTE_CHARS = 500
+
+
+class InvalidFlag(ValueError):
+    """Carries the Estonian message the router returns."""
+
+
+def normalise_flag(raw: str | None) -> str | None:
+    value = (raw or "").strip().upper()
+    if not value:
+        return None
+    if value not in FLAG_VALUES:
+        raise InvalidFlag("Tundmatu lipu väärtus.")
+    return value
+
+
+def normalise_note(raw: str | None) -> str | None:
+    note = (raw or "").strip()
+    if not note:
+        return None
+    if len(note) > MAX_NOTE_CHARS:
+        raise InvalidFlag(
+            f"Märkus on liiga pikk ({len(note)} märki). Lubatud kuni {MAX_NOTE_CHARS}."
+        )
+    return note
+
+
+def flag_for(session: Session, requirement: Requirement, code: str) -> RequirementFlag | None:
+    """This reviewer's flag on this row, or None. Never anyone else's."""
+    return session.scalars(
+        select(RequirementFlag).where(
+            RequirementFlag.requirement_id == requirement.id,
+            RequirementFlag.reviewer_code == code,
+        )
+    ).first()
+
+
+def flags_for(session: Session, conversion: Conversion, code: str) -> dict[int, RequirementFlag]:
+    """requirement id -> this reviewer's flag.
+
+    Filtered by reviewer code in the query itself, not in the template. A page that
+    forgets to filter shows nothing rather than everything.
+    """
+    rows = session.scalars(
+        select(RequirementFlag).where(
+            RequirementFlag.conversion_id == conversion.id,
+            RequirementFlag.reviewer_code == code,
+        )
+    )
+    return {row.requirement_id: row for row in rows}
+
+
+def set_flag(
+    session: Session, requirement: Requirement, code: str, flag: str | None, note: str | None
+) -> RequirementFlag | None:
+    """Upsert this reviewer's flag on this row; returns None when it ends up empty.
+
+    Keyed `(requirement, reviewer_code)` and backed by a unique constraint, so a second
+    reviewer never overwrites the first: the pair is the key, not the row.
+    """
+    existing = flag_for(session, requirement, code)
+    if flag is None and note is None:
+        if existing is not None:
+            session.delete(existing)
+            session.flush()
+        return None
+
+    if existing is None:
+        existing = RequirementFlag(
+            requirement_id=requirement.id,
+            conversion_id=requirement.conversion_id,
+            reviewer_code=code,
+            flag=flag,
+            note=note,
+        )
+        session.add(existing)
+    else:
+        existing.flag = flag
+        existing.note = note
+    session.flush()
+    return existing
+
+
+def reviewer_codes(session: Session, conversion: Conversion) -> list[str]:
+    """Every code that has left a mark on this conversion, for the author's own views.
+
+    Deliberately not reachable from anything a reviewer renders.
+    """
+    codes = set(
+        session.scalars(
+            select(RequirementFlag.reviewer_code).where(
+                RequirementFlag.conversion_id == conversion.id
+            )
+        )
+    )
+    return sorted(code for code in codes if code)

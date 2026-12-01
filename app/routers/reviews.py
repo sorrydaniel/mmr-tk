@@ -79,6 +79,11 @@ def hinda_context(session: Session, conversion: Conversion, code: str) -> dict:
         "requirements": requirements,
         "segments": segments,
         "segment_text": {seg.sid: seg.text for seg in segments},
+        # Keyed by requirement id and already filtered to this reviewer, so the template
+        # has no way to reach another reviewer's flag even by accident.
+        "flags": reviewing.flags_for(session, conversion, code),
+        "flag_labels": reviewing.FLAG_LABELS,
+        "max_note_chars": reviewing.MAX_NOTE_CHARS,
     }
 
 
