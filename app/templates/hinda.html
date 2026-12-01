@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Hinda – {{ conversion.title }}{% endblock %}
+{% block content %}
+
+<div class="flex flex-wrap items-start justify-between gap-3">
+  <div class="min-w-0">
+    <h2 class="truncate text-lg font-semibold text-slate-900">{{ conversion.title }}</h2>
+    <p class="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+      <span class="rounded bg-slate-100 px-1.5 py-0.5 font-mono">{{ conversion.mmr_id }}</span>
+      <span class="rounded bg-slate-100 px-1.5 py-0.5">Hindamine</span>
+      <span>Hindaja <span class="font-mono font-semibold text-slate-700">{{ reviewer_code }}</span></span>
+    </p>
+  </div>
+
+  <form method="post" action="/k/{{ conversion.id }}/hinda/vaheta">
+    <button type="submit"
+            class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+      Vaheta hindajat
+    </button>
+  </form>
+</div>
+
+<div class="mt-4 rounded-xl border border-slate-200 bg-white p-5">
+  <h3 class="text-sm font-semibold text-slate-800">Kuidas hinnata</h3>
+  <p class="mt-1 text-xs text-slate-500">
+    Lahtrid on ainult lugemiseks – mustandit sa ei muuda. Märgi read, mis on sisuliselt
+    valed või vajavad muutmist, ja lisa soovi korral lühike märkus. Sinu märgised on
+    nähtavad ainult sulle.
+  </p>
+</div>
+
+{% if show_hints %}
+  <details class="mt-5 rounded-xl border border-slate-200 bg-white">
+    <summary class="cursor-pointer select-none px-4 py-3 text-sm font-medium text-slate-700">
+      Nummerdatud MMR ({{ segments | length }} lõiku)
+    </summary>
+    <div class="max-h-96 overflow-y-auto border-t border-slate-200 px-4 py-3">
+      <ol class="space-y-1.5">
+        {% for s in segments %}
+          <li class="flex gap-2 text-sm leading-snug">
+            <span class="w-10 shrink-0 font-mono text-xs text-slate-400">{{ s.sid }}</span>
+            <span class="w-20 shrink-0 text-xs text-slate-400">{{ segment_type_labels.get(s.segment_type, s.segment_type) }}</span>
+            <span class="{% if s.segment_type == 'HEADING' %}font-semibold text-slate-900{% else %}text-slate-700{% endif %}">{{ s.text }}</span>
+          </li>
+        {% endfor %}
+      </ol>
+    </div>
+  </details>
+{% endif %}
+
+<div class="mt-4">
+  {% if requirements %}
+    <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+      <table class="min-w-full border-collapse text-sm">
+        <thead class="bg-slate-50">
+          <tr class="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <th class="border-b border-slate-200 px-2 py-2">Kategooria</th>
+            <th class="border-b border-slate-200 px-2 py-2">Kirjeldus</th>
+            <th class="border-b border-slate-200 px-2 py-2">Klass</th>
+            <th class="border-b border-slate-200 px-2 py-2">Verif. koos pakkumusega</th>
+            <th class="border-b border-slate-200 px-2 py-2">Meetod</th>
+            <th class="border-b border-slate-200 px-2 py-2">Etapp</th>
+            <th class="border-b border-slate-200 px-2 py-2">Verif. kirjeldus</th>
+            <th class="border-b border-slate-200 px-2 py-2">Kommentaarid</th>
+            {% if show_hints %}
+              <th class="border-b border-slate-200 px-2 py-2">Allikas</th>
+            {% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in requirements %}
+            {% include "partials/hinda_row.html" %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="mt-3 text-xs text-slate-500">{{ requirements | length }} rida</p>
+  {% else %}
+    <div class="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center">
+      <p class="text-sm text-slate-600">Selles mustandis ei ole veel ühtegi TK rida.</p>
+      <p class="mt-1 text-xs text-slate-500">Hindamiseks ei ole praegu midagi.</p>
+    </div>
+  {% endif %}
+</div>
+
+{% endblock %}

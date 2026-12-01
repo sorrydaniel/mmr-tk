@@ -1,0 +1,49 @@
+{% set ro = "block w-full px-2 py-1 text-sm leading-snug whitespace-pre-line" %}
+<tr id="hinda-row-{{ r.id }}"
+    class="align-top
+      {% if show_hints and r.uncertain %}bg-[#EFEBF6]
+      {% elif r.classification == 'I' %}bg-slate-50 text-slate-500
+      {% else %}bg-white{% endif %}">
+
+  <td class="border-b border-slate-200 px-2 py-2 align-top text-slate-700">
+    <span class="{{ ro }} min-w-[8rem]">{{ r.category }}</span>
+  </td>
+
+  <td class="border-b border-slate-200 px-2 py-2 align-top text-slate-800">
+    <span class="{{ ro }} min-w-[20rem]">{{ r.description }}</span>
+    {% if show_hints and r.uncertain and r.uncertain_reason %}
+      <p class="mt-1 px-2 text-xs text-purple-800">⚠ {{ r.uncertain_reason }}</p>
+    {% endif %}
+  </td>
+
+  <td class="border-b border-slate-200 px-2 py-2 align-top text-slate-700">{{ r.classification }}</td>
+
+  <td class="border-b border-slate-200 px-2 py-2 align-top text-slate-700">
+    <span class="{{ ro }} min-w-[8rem]">{{ r.verif_with_bid }}</span>
+  </td>
+
+  <td class="border-b border-slate-200 px-2 py-2 align-top text-slate-700">
+    <span class="{{ ro }} min-w-[10rem]">{{ r.verif_method }}</span>
+  </td>
+
+  <td class="border-b border-slate-200 px-2 py-2 align-top text-slate-700">
+    <span class="{{ ro }} min-w-[9rem]">{{ r.verif_stage }}</span>
+  </td>
+
+  <td class="border-b border-slate-200 px-2 py-2 align-top text-slate-700">
+    <span class="{{ ro }} min-w-[10rem]">{{ r.verif_description }}</span>
+  </td>
+
+  <td class="border-b border-slate-200 px-2 py-2 align-top text-slate-700">
+    <span class="{{ ro }} min-w-[10rem]">{{ r.comments }}</span>
+  </td>
+
+  {% if show_hints %}
+    <td class="border-b border-slate-200 px-2 py-2 align-top text-xs text-slate-500">
+      {% for sid in r.source_segments %}
+        <span class="cursor-help underline decoration-dotted"
+              title="{{ segment_text.get(sid, 'Lõiku ei leitud') }}">{{ sid }}</span>{% if not loop.last %}, {% endif %}
+      {% endfor %}
+    </td>
+  {% endif %}
+</tr>

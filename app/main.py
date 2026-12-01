@@ -20,7 +20,15 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, get_config
 from app.db import DatabaseUnavailable, session_scope
-from app.routers import auth, conversions, requirements, research, runs, settings_routes
+from app.routers import (
+    auth,
+    conversions,
+    requirements,
+    research,
+    reviews,
+    runs,
+    settings_routes,
+)
 from app.seed import seed_all
 from app.web import is_authenticated, is_public_path, render
 
@@ -150,5 +158,6 @@ app.include_router(auth.router)
 app.include_router(conversions.router)
 app.include_router(requirements.router)
 app.include_router(research.router)
+app.include_router(reviews.router)
 app.include_router(runs.router)
 app.include_router(settings_routes.router)
