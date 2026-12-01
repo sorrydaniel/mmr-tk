@@ -66,3 +66,17 @@ def comparison(conversion_id: int, session: Session = Depends(get_db)):
     payload = research.comparison_csv(conversion, rows)
     name = f"vordlus_{ascii_filename(conversion.mmr_id)}.csv"
     return _download(payload.encode("utf-8"), name, CSV_MEDIA_TYPE)
+
+
+@router.get("/k/{conversion_id}/tk/{variant}.xlsx")
+def clean_variant(conversion_id: int, variant: str, session: Session = Depends(get_db)):
+    """One route for all three arms: three handlers would invite exactly the drift that
+    "identical neutral format" forbids."""
+    conversion = _get_conversion(session, conversion_id)
+    try:
+        payload = research.clean_variant_bytes(session, conversion, variant)
+    except research.VariantUnavailable as exc:
+        # The resource genuinely does not exist yet, and the message says which arm.
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    name = f"TK_{ascii_filename(conversion.mmr_id)}_{variant}.xlsx"
+    return _download(payload, name, XLSX_MEDIA_TYPE)

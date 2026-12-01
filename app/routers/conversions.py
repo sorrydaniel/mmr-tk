@@ -8,11 +8,10 @@ from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app import runner, settings_store
+from app import research, runner
 from app.blinding import ascii_filename as _ascii_filename
 from app.config import MAX_SEGMENTS, MAX_UPLOAD_BYTES
 from app.db import get_db
-from app.excel import clean_export
 from app.models import (
     CLASSIFICATIONS,
     PROCUREMENT_PROFILES,
@@ -206,6 +205,9 @@ def show(request: Request, conversion_id: int, session: Session = Depends(get_db
             "methods": VERIF_METHODS,
             "stages": VERIF_STAGES,
             "classifications": CLASSIFICATIONS,
+            "variants": research.VARIANTS,
+            "variant_labels": research.VARIANT_LABELS,
+            "variant_reasons": research.variant_reasons(session, conversion),
         },
     )
 
@@ -247,18 +249,13 @@ def status(request: Request, conversion_id: int, session: Session = Depends(get_
 
 @router.get("/k/{conversion_id}/eksport.xlsx")
 def export_clean(conversion_id: int, session: Session = Depends(get_db)):
+    """The deliverable: the final, corrected TK under a dated, unblinded name.
+
+    The bytes come from the one builder every arm goes through, so this file and the
+    blinded `loplik` variant can never drift apart.
+    """
     conversion = _get_conversion(session, conversion_id)
-    requirements = _active_requirements(session, conversion_id)
-    rows = clean_export.rows_from_requirements(requirements)
-    fills = {
-        cls: settings_store.class_fill(session, cls) for cls in ("M", "N", "I", "OP")
-    }
-    group_label = settings_store.get(session, settings_store.GROUP_ROW_LABEL).strip()
-    if not group_label and rows:
-        group_label = rows[0].category
-    payload = clean_export.to_bytes(
-        rows, class_fills=fills, group_label=group_label or None
-    )
+    payload = research.clean_variant_bytes(session, conversion, "loplik")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
     name = f"TK_{_ascii_filename(conversion.mmr_id)}_{stamp}.xlsx"
     return StreamingResponse(

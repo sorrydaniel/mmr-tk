@@ -92,6 +92,27 @@
       Võrdlus (.csv)
     </a>
   </div>
+
+  <h4 class="mt-5 text-sm font-semibold text-slate-800">Pime TK</h4>
+  <p class="mt-1 text-xs text-slate-500">
+    Sama puhas RKIK vorm iga uuringuharu kohta. Failinimi on pimendatud – koodi tähendus
+    on ainult võtmefailis.
+  </p>
+  <div class="mt-3 flex flex-wrap gap-2">
+    {% for variant in variants %}
+      {% if variant_reasons[variant] %}
+        <span title="{{ variant_reasons[variant] }}"
+              class="cursor-not-allowed rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 opacity-50">
+          {{ variant_labels[variant] }}
+        </span>
+      {% else %}
+        <a href="/k/{{ conversion.id }}/tk/{{ variant }}.xlsx"
+           class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+          {{ variant_labels[variant] }}
+        </a>
+      {% endif %}
+    {% endfor %}
+  </div>
 </section>
 
 {% endblock %}

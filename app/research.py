@@ -17,15 +17,22 @@ from __future__ import annotations
 
 import csv
 import io
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields as dataclass_fields
 from datetime import datetime
 
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
+from app import settings_store
+from app.excel.clean_export import (
+    ExportRow,
+    rows_from_requirements,
+    to_bytes as clean_to_bytes,
+)
 from app.models import (
     DIFFABLE_FIELDS,
     Conversion,
+    ManualImport,
     Requirement,
     RequirementSnapshot,
     Run,
@@ -360,3 +367,151 @@ def comparison_csv(conversion: Conversion, rows: list[ResearchRow]) -> str:
         writer.writerow(values)
 
     return "\ufeff" + buffer.getvalue()
+
+
+# --- the three study arms --------------------------------------------------------------
+#
+# Arm A is the TK a human wrote in Excel; arm B is this app's. Arm B has a raw and a
+# final version, because the snapshot is kept; a hand-written TK is final by
+# construction, so arm A has only one.
+
+VARIANTS = ("toores", "loplik", "kasitsi")
+
+VARIANT_LABELS = {
+    "toores": "Toores (mudeli väljund)",
+    "loplik": "Lõplik (parandatud)",
+    "kasitsi": "Käsitsi (arm A)",
+}
+
+VARIANT_ARM_CODE = {
+    "toores": ("B", "raw"),
+    "loplik": ("B", "final"),
+    "kasitsi": ("A", "final"),
+}
+
+_EXPORT_FIELDS = {f.name for f in dataclass_fields(ExportRow)}
+
+
+class VariantUnavailable(Exception):
+    """This arm has no data yet. Carries the Estonian message the router serves."""
+
+
+def _snapshot_rows(session: Session, conversion: Conversion) -> list[ExportRow]:
+    """The model's own output, including rows the engineer later deleted.
+
+    Not filtered on `deleted`, and that is the point: a deleted row was still produced by
+    the model (SPEC s12 counts it as over-generation), so leaving it out would let the
+    engineer silently correct the very arm being measured for accuracy. Hand-added rows
+    have no snapshot, so they are absent without any filtering - which is also correct,
+    since they are model misses.
+    """
+    snapshots = list(
+        session.scalars(
+            select(RequirementSnapshot)
+            .where(RequirementSnapshot.conversion_id == conversion.id)
+            .order_by(RequirementSnapshot.order, RequirementSnapshot.id)
+        )
+    )
+    if not snapshots:
+        raise VariantUnavailable(
+            "Toorest mudeli väljundit ei ole: konversioon ei ole veel teisendatud."
+        )
+    # A snapshot carries every payload field and no `deleted` attribute, so the clean
+    # exporter maps it unchanged.
+    return rows_from_requirements(snapshots)
+
+
+def _final_rows(session: Session, conversion: Conversion) -> list[ExportRow]:
+    requirements = session.scalars(
+        select(Requirement)
+        .where(Requirement.conversion_id == conversion.id, Requirement.deleted.is_(False))
+        .order_by(Requirement.order)
+    )
+    # Deliberately permissive: an unconverted conversion still yields the blank template,
+    # exactly as the phase 1 deliverable route always did.
+    return rows_from_requirements(requirements)
+
+
+def latest_manual_import(session: Session, conversion: Conversion) -> ManualImport | None:
+    return session.scalars(
+        select(ManualImport)
+        .where(ManualImport.conversion_id == conversion.id)
+        .order_by(desc(ManualImport.imported_at), desc(ManualImport.id))
+        .limit(1)
+    ).first()
+
+
+def manual_rows(session: Session, conversion: Conversion) -> list[ExportRow]:
+    """Arm A, re-exported through the same template as arm B.
+
+    The importer that lands in the second half of phase 2 only has to produce
+    `ManualImport.rows` as a JSON list of dicts keyed by `ExportRow` field names. Unknown
+    keys are ignored and missing keys take the dataclass defaults, so a parser that learns
+    to read one more column does not need a migration or a change here.
+
+    Normalising arm A through this exporter is what makes the blinded packet uniform:
+    every file in it carries the same fonts, widths and openpyxl fingerprint precisely
+    because every file is written by the same code.
+    """
+    record = latest_manual_import(session, conversion)
+    if record is None:
+        raise VariantUnavailable(
+            "Käsitsi koostatud TK-d ei ole imporditud. "
+            "Arm A import (.xlsx) lisandub 2. faasi teises osas."
+        )
+    rows = []
+    for entry in record.rows or []:
+        if not isinstance(entry, dict):
+            continue
+        rows.append(ExportRow(**{k: v for k, v in entry.items() if k in _EXPORT_FIELDS}))
+    if not rows:
+        raise VariantUnavailable("Imporditud käsitsi TK ei sisalda ühtegi nõuderida.")
+    return rows
+
+
+def variant_rows(session: Session, conversion: Conversion, variant: str) -> list[ExportRow]:
+    if variant == "toores":
+        return _snapshot_rows(session, conversion)
+    if variant == "loplik":
+        return _final_rows(session, conversion)
+    if variant == "kasitsi":
+        return manual_rows(session, conversion)
+    raise VariantUnavailable(f"Tundmatu variant: {variant}")
+
+
+def variant_reasons(session: Session, conversion: Conversion) -> dict[str, str]:
+    """variant -> "" when it has rows, otherwise the Estonian reason it has none.
+
+    The page greys an unavailable arm and shows this as its tooltip: the author should
+    see *why* arm A cannot be exported, not just find the button missing.
+    """
+    out = {}
+    for variant in VARIANTS:
+        try:
+            rows = variant_rows(session, conversion, variant)
+            out[variant] = "" if rows else "Selles variandis ei ole ühtegi nõuderida."
+        except VariantUnavailable as exc:
+            out[variant] = str(exc)
+    return out
+
+
+def variant_availability(session: Session, conversion: Conversion) -> dict[str, bool]:
+    return {
+        variant: not reason
+        for variant, reason in variant_reasons(session, conversion).items()
+    }
+
+
+def clean_variant_bytes(session: Session, conversion: Conversion, variant: str) -> bytes:
+    """The single path to a clean TK, whichever arm it comes from.
+
+    "Identical neutral format" (SPEC s16) is structural rather than a thing to remember:
+    the deliverable route calls this too, so there is exactly one place that decides
+    fonts, widths, fills and the group label.
+    """
+    rows = variant_rows(session, conversion, variant)
+    fills = {cls: settings_store.class_fill(session, cls) for cls in ("M", "N", "I", "OP")}
+    label = settings_store.get(session, settings_store.GROUP_ROW_LABEL).strip()
+    if not label and rows:
+        label = rows[0].category
+    return clean_to_bytes(rows, class_fills=fills, group_label=label or None)
