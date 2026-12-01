@@ -1,4 +1,5 @@
 {% set ro = "block w-full px-2 py-1 text-sm leading-snug whitespace-pre-line" %}
+{% set f = flags.get(r.id) %}
 <tr id="hinda-row-{{ r.id }}"
     class="align-top
       {% if show_hints and r.uncertain %}bg-[#EFEBF6]
@@ -46,4 +47,27 @@
       {% endfor %}
     </td>
   {% endif %}
+  <td class="border-b border-slate-200 bg-slate-50/60 px-2 py-2 align-top">
+    <form hx-post="/rida/{{ r.id }}/lipp" hx-trigger="change"
+          hx-target="#hinda-row-{{ r.id }}" hx-swap="outerHTML"
+          class="flex w-48 flex-col gap-1">
+      <select name="lipp" aria-label="Lipp"
+              class="w-full rounded border px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-slate-500
+                {% if f and f.flag == 'VALE' %}border-rose-300 bg-rose-50 text-rose-800
+                {% elif f and f.flag == 'VAJAB_MUUTMIST' %}border-amber-300 bg-amber-50 text-amber-900
+                {% else %}border-slate-300 bg-white text-slate-700{% endif %}">
+        <option value="" {% if not f or not f.flag %}selected{% endif %}>– märgistamata –</option>
+        {% for value, label in flag_labels.items() %}
+          <option value="{{ value }}" {% if f and f.flag == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <input name="markus" value="{{ f.note if f and f.note else '' }}"
+             maxlength="{{ max_note_chars }}" placeholder="lühike märkus (valikuline)"
+             class="w-full rounded border border-slate-300 px-2 py-1 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-slate-500">
+      <span class="spinner text-xs text-slate-400">salvestan…</span>
+    </form>
+    {% if flag_error %}
+      <p class="mt-1 text-xs text-rose-700">{{ flag_error }}</p>
+    {% endif %}
+  </td>
 </tr>

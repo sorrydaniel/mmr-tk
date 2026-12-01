@@ -97,15 +97,21 @@ def test_changing_reviewer_drops_the_code_and_asks_again(client, engine):
 
 
 def test_the_hinda_table_carries_no_editing_controls(client, engine):
-    """The guarantee is structural, not a matter of discipline: there is no form field to
-    type into and no inline-edit endpoint referenced anywhere on the page."""
+    """The guarantee is structural, not a matter of discipline: the only endpoint the
+    page posts to is the flag, and Paranda mode's inline-edit routes appear nowhere."""
     conversion_id = _draft(engine)
     _enter(client, conversion_id)
 
     page = client.get(f"/k/{conversion_id}/hinda").text
 
+    with Session(engine) as session:
+        ids = [r.id for r in session.query(Requirement).order_by(Requirement.id)]
+    for requirement_id in ids:
+        assert f'hx-post="/rida/{requirement_id}"' not in page
+        assert f'hx-post="/rida/{requirement_id}/kustuta"' not in page
+        assert f'hx-post="/rida/{requirement_id}/liiguta"' not in page
     assert "<textarea" not in page
-    assert f'hx-post="/rida/' not in page
+    assert f"/k/{conversion_id}/rida" not in page
     assert "Lisa rida" not in page
     assert "Kustuta rida" not in page
 
