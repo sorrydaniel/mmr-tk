@@ -26,95 +26,11 @@ from app.excel.research_export import (
     SHEET_SEGMENTS,
     row_headers,
 )
-from app.models import DIFFABLE_FIELDS, Conversion, Requirement, RequirementSnapshot, Run, Segment
-from app.pipeline import _SNAPSHOT_FIELDS
+from app.models import DIFFABLE_FIELDS, Run
 from app.research import FIELD_LABELS
+from tests.conftest import make_conversion, make_requirement
 
 FILL = "FFE4DFEC"
-
-SEGMENTS = (("S1", "Kohver peab olema veekindel."), ("S2", "Kaal kuni 12 kg."), ("S3", "Lisavarustus."))
-
-
-def _conversion(session) -> Conversion:
-    conversion = Conversion(
-        title="Uuringu konversioon",
-        mmr_id="mmr_uuring",
-        mmr_text="\n".join(text for _, text in SEGMENTS),
-        procurement_profile="COTS",
-        status="converted",
-    )
-    session.add(conversion)
-    session.flush()
-    for order, (sid, text) in enumerate(SEGMENTS):
-        session.add(
-            Segment(
-                conversion_id=conversion.id,
-                sid=sid,
-                text=text,
-                segment_type="SENTENCE",
-                order=order,
-            )
-        )
-    session.flush()
-    return conversion
-
-
-def _requirement(
-    session,
-    conversion,
-    *,
-    order: int,
-    description: str = "Nõue peab olema täidetud.",
-    raw_description: str | None = None,
-    uncertain: bool = False,
-    deleted: bool = False,
-    added_by_hand: bool = False,
-    sids: tuple[str, ...] = ("S1",),
-) -> Requirement:
-    """A requirement plus its immutable snapshot, built without a model run.
-
-    `raw_description` sets the snapshot's description so a test can decide exactly which
-    fields the diff should report. A hand-added row gets no snapshot at all.
-    """
-    requirement = Requirement(
-        conversion_id=conversion.id,
-        order=order,
-        category="Üldine",
-        category_source="DEFAULT_LIST",
-        description=description,
-        classification="M",
-        classification_signal="peab",
-        requirement_type="MEASURABLE",
-        verif_with_bid="jah, sertifikaat",
-        verif_method="Test",
-        verif_stage="SAT kõik",
-        verif_source="MAPPING",
-        verif_description="",
-        comments="",
-        source_segments=list(sids),
-        uncertain=uncertain,
-        uncertain_reason="Mudel ei olnud kindel." if uncertain else None,
-        edited_by_user=raw_description is not None,
-        added_by_hand=added_by_hand,
-        deleted=deleted,
-    )
-    session.add(requirement)
-    session.flush()
-
-    if not added_by_hand:
-        payload = {name: getattr(requirement, name) for name in _SNAPSHOT_FIELDS}
-        payload["source_segments"] = list(payload["source_segments"])
-        payload["description"] = raw_description or description
-        session.add(
-            RequirementSnapshot(
-                requirement_id=requirement.id,
-                conversion_id=conversion.id,
-                order=order,
-                **payload,
-            )
-        )
-        session.flush()
-    return requirement
 
 
 def _doc(session, conversion):
@@ -154,9 +70,9 @@ def test_every_diffable_field_appears_as_an_adjacent_raw_and_final_pair():
 
 def test_soft_deleted_rows_stay_in_the_research_copy_marked_as_deleted(seeded):
     session = seeded
-    conversion = _conversion(session)
-    _requirement(session, conversion, order=1)
-    _requirement(session, conversion, order=2, deleted=True, description="Üle genereeritud rida.")
+    conversion = make_conversion(session)
+    make_requirement(session, conversion, order=1)
+    make_requirement(session, conversion, order=2, deleted=True, description="Üle genereeritud rida.")
 
     ws = _load(_bytes(session, conversion))[SHEET_ROWS]
     columns = _columns(ws)
@@ -169,8 +85,8 @@ def test_soft_deleted_rows_stay_in_the_research_copy_marked_as_deleted(seeded):
 
 def test_hand_added_rows_have_empty_raw_columns_and_are_marked_as_added(seeded):
     session = seeded
-    conversion = _conversion(session)
-    _requirement(session, conversion, order=1, added_by_hand=True, description="Käsitsi lisatud.")
+    conversion = make_conversion(session)
+    make_requirement(session, conversion, order=1, added_by_hand=True, description="Käsitsi lisatud.")
 
     ws = _load(_bytes(session, conversion))[SHEET_ROWS]
     columns = _columns(ws)
@@ -186,9 +102,9 @@ def test_hand_added_rows_have_empty_raw_columns_and_are_marked_as_added(seeded):
 
 def test_uncertain_rows_are_filled_with_the_colour_it_is_given(seeded):
     session = seeded
-    conversion = _conversion(session)
-    _requirement(session, conversion, order=1, uncertain=True)
-    _requirement(session, conversion, order=2)
+    conversion = make_conversion(session)
+    make_requirement(session, conversion, order=1, uncertain=True)
+    make_requirement(session, conversion, order=2)
 
     ws = _load(_bytes(session, conversion))[SHEET_ROWS]
     columns = _columns(ws)
@@ -203,8 +119,8 @@ def test_a_changed_final_cell_is_bold_and_does_not_erase_the_row_fill(seeded):
     """Fills do not compose, so the change marker is a font. The uncertainty colour is
     the signal that must survive."""
     session = seeded
-    conversion = _conversion(session)
-    _requirement(
+    conversion = make_conversion(session)
+    make_requirement(
         session,
         conversion,
         order=1,
@@ -228,8 +144,8 @@ def test_a_changed_final_cell_is_bold_and_does_not_erase_the_row_fill(seeded):
 
 def test_a_whitespace_only_edit_is_not_reported_as_a_change(seeded):
     session = seeded
-    conversion = _conversion(session)
-    _requirement(
+    conversion = make_conversion(session)
+    make_requirement(
         session,
         conversion,
         order=1,
@@ -244,8 +160,8 @@ def test_a_whitespace_only_edit_is_not_reported_as_a_change(seeded):
 
 def test_phase_three_columns_are_present_and_empty(seeded):
     session = seeded
-    conversion = _conversion(session)
-    _requirement(session, conversion, order=1)
+    conversion = make_conversion(session)
+    make_requirement(session, conversion, order=1)
 
     ws = _load(_bytes(session, conversion))[SHEET_ROWS]
     columns = _columns(ws)
@@ -259,8 +175,8 @@ def test_phase_three_columns_are_present_and_empty(seeded):
 
 def test_overview_names_the_conversion_and_its_latest_finished_run(seeded):
     session = seeded
-    conversion = _conversion(session)
-    _requirement(session, conversion, order=1)
+    conversion = make_conversion(session)
+    make_requirement(session, conversion, order=1)
     session.add(
         Run(
             conversion_id=conversion.id,
@@ -287,8 +203,8 @@ def test_study_order_fields_are_listed_while_still_empty(seeded):
     """The second half of phase 2 fills these. A script written against this file today
     must not break when it does."""
     session = seeded
-    conversion = _conversion(session)
-    _requirement(session, conversion, order=1)
+    conversion = make_conversion(session)
+    make_requirement(session, conversion, order=1)
 
     overview = _overview(_load(_bytes(session, conversion))[SHEET_OVERVIEW])
     for name in ("assigned_order", "arm_a_imporditud", "esimene_mudeli_kaivitus", "vahe_paevades"):
@@ -299,10 +215,10 @@ def test_study_order_fields_are_listed_while_still_empty(seeded):
 
 def test_the_counts_separate_over_generation_from_misses(seeded):
     session = seeded
-    conversion = _conversion(session)
-    _requirement(session, conversion, order=1)
-    _requirement(session, conversion, order=2, deleted=True)
-    _requirement(session, conversion, order=3, added_by_hand=True)
+    conversion = make_conversion(session)
+    make_requirement(session, conversion, order=1)
+    make_requirement(session, conversion, order=2, deleted=True)
+    make_requirement(session, conversion, order=3, added_by_hand=True)
 
     overview = _overview(_load(_bytes(session, conversion))[SHEET_OVERVIEW])
     assert overview["ridu_tooreses"] == "2"
@@ -315,8 +231,8 @@ def test_the_counts_separate_over_generation_from_misses(seeded):
 
 def test_the_segment_sheet_resolves_every_cited_sid_to_its_text(seeded):
     session = seeded
-    conversion = _conversion(session)
-    _requirement(session, conversion, order=1, sids=("S1", "S2"))
+    conversion = make_conversion(session)
+    make_requirement(session, conversion, order=1, sids=("S1", "S2"))
 
     wb = _load(_bytes(session, conversion))
     rows_ws, segments_ws = wb[SHEET_ROWS], wb[SHEET_SEGMENTS]
@@ -335,8 +251,8 @@ def test_the_segment_sheet_resolves_every_cited_sid_to_its_text(seeded):
 def test_a_segment_no_requirement_cites_is_listed_as_unused(seeded):
     """An uncited segment is a candidate model miss, so it has to be visible."""
     session = seeded
-    conversion = _conversion(session)
-    _requirement(session, conversion, order=1, sids=("S1",))
+    conversion = make_conversion(session)
+    make_requirement(session, conversion, order=1, sids=("S1",))
 
     ws = _load(_bytes(session, conversion))[SHEET_SEGMENTS]
     by_sid = {row[0]: row for row in ws.iter_rows(min_row=FIRST_DATA_ROW, values_only=True)}
@@ -349,8 +265,8 @@ def test_a_segment_no_requirement_cites_is_listed_as_unused(seeded):
 
 def test_the_research_copy_is_byte_stable_and_carries_no_document_properties(seeded):
     session = seeded
-    conversion = _conversion(session)
-    _requirement(session, conversion, order=1)
+    conversion = make_conversion(session)
+    make_requirement(session, conversion, order=1)
 
     first = _bytes(session, conversion)
     assert first == _bytes(session, conversion)

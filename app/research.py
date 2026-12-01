@@ -15,6 +15,8 @@ have no snapshot, so every raw value of theirs is blank.
 
 from __future__ import annotations
 
+import csv
+import io
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -270,3 +272,91 @@ def research_doc(session: Session, conversion: Conversion) -> ResearchDoc:
         rows=rows,
         segments=research_segments(session, conversion, rows),
     )
+
+
+# --- the comparison CSV ----------------------------------------------------------------
+
+# Machine-readable names, like the run log's CSV: ASCII, no diacritics, no spaces. The
+# Estonian labels live in the research workbook, which is the human-facing artefact.
+CSV_PROVENANCE_LABELS = {
+    "category_source": "kategooria_allikas",
+    "classification_signal": "klassi_signaal",
+    "requirement_type": "noude_tuup",
+    "verif_source": "verif_allikas",
+}
+
+# Written now, filled in phase 3. See research_export.PHASE_THREE_COLUMNS.
+CSV_PHASE_THREE_COLUMNS = ("lipp", "lipu_markus", "hindaja_kood")
+
+
+def _comparison_columns() -> tuple[str, ...]:
+    columns = [
+        "conversion_id",
+        "mmr_id",
+        "requirement_id",
+        "rida",
+        "loigud",
+        "ebaselge",
+        "ebaselguse_pohjus",
+        "kustutatud",
+        "lisatud_kasitsi",
+        "muudetud_kasutaja_poolt",
+        "muudetud_valjad",
+        "muudetud_valjade_arv",
+    ]
+    for name in DIFFABLE_FIELDS:
+        stem = FIELD_LABELS[name]
+        columns += [f"{stem}_raw", f"{stem}_final"]
+    columns += list(CSV_PROVENANCE_LABELS.values())
+    columns += list(CSV_PHASE_THREE_COLUMNS)
+    return tuple(columns)
+
+
+COMPARISON_COLUMNS = _comparison_columns()
+
+
+def _one_line(value: str) -> str:
+    """One line per requirement, as the backlog asks.
+
+    csv.writer would quote an embedded newline correctly, but a scoring sheet is read by
+    eye as much as by script. Collapsing whitespace also matches how the diff itself
+    normalises text, so the CSV cannot show a difference the changed-fields column
+    denies. Prose is reproduced faithfully in the research workbook instead.
+    """
+    return " ".join(value.split())
+
+
+def comparison_csv(conversion: Conversion, rows: list[ResearchRow]) -> str:
+    """Raw beside final, one line per requirement, deleted and hand-added included.
+
+    Returns text with a UTF-8 BOM: the author opens this in Excel, which guesses the
+    wrong encoding without one, and that is worth being a property of the artefact
+    rather than of the route that serves it.
+    """
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=";", lineterminator="\n")
+    writer.writerow(COMPARISON_COLUMNS)
+
+    for row in rows:
+        values = [
+            conversion.id,
+            conversion.mmr_id,
+            row.requirement_id,
+            row.order,
+            ", ".join(row.source_segments),
+            _bool(row.uncertain),
+            _one_line(row.uncertain_reason),
+            _bool(row.deleted),
+            _bool(row.added_by_hand),
+            _bool(row.edited_by_user),
+            # The model's own field names, so the record joins to the schema.
+            ",".join(row.changed),
+            len(row.changed),
+        ]
+        for name in DIFFABLE_FIELDS:
+            values += [_one_line(row.raw.get(name, "")), _one_line(row.final.get(name, ""))]
+        values += [_one_line(row.provenance.get(name, "")) for name in CSV_PROVENANCE_LABELS]
+        values += ["" for _ in CSV_PHASE_THREE_COLUMNS]
+        writer.writerow(values)
+
+    return "\ufeff" + buffer.getvalue()

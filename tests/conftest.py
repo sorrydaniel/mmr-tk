@@ -94,3 +94,106 @@ def client(engine):
 
     with TestClient(build_app()) as test_client:
         yield test_client
+
+
+# --- study data builders ---------------------------------------------------------------
+#
+# A conversion with snapshots, a corrected row, a soft-deleted row and a hand-added one
+# is what every phase 2 export test needs. Built by hand rather than by running the mock,
+# so a test decides exactly which fields the diff should report.
+
+RESEARCH_SEGMENTS = (
+    ("S1", "Kohver peab olema veekindel."),
+    ("S2", "Kaal kuni 12 kg."),
+    ("S3", "Lisavarustus."),
+)
+
+
+def make_conversion(session, *, mmr_id="mmr_uuring", title="Uuringu konversioon"):
+    from app.models import Conversion, Segment
+
+    conversion = Conversion(
+        title=title,
+        mmr_id=mmr_id,
+        mmr_text="\n".join(text for _, text in RESEARCH_SEGMENTS),
+        procurement_profile="COTS",
+        status="converted",
+    )
+    session.add(conversion)
+    session.flush()
+    for order, (sid, body) in enumerate(RESEARCH_SEGMENTS):
+        session.add(
+            Segment(
+                conversion_id=conversion.id,
+                sid=sid,
+                text=body,
+                segment_type="SENTENCE",
+                order=order,
+            )
+        )
+    session.flush()
+    return conversion
+
+
+def make_requirement(
+    session,
+    conversion,
+    *,
+    order,
+    description="Nõue peab olema täidetud.",
+    raw_description=None,
+    category="Üldine",
+    classification="M",
+    uncertain=False,
+    deleted=False,
+    added_by_hand=False,
+    sids=("S1",),
+):
+    """A requirement plus its immutable snapshot.
+
+    `raw_description` sets the snapshot's wording, so the diff reports exactly one
+    changed field. A hand-added row gets no snapshot at all, which is what makes its raw
+    columns empty everywhere downstream.
+    """
+    from app.models import Requirement, RequirementSnapshot
+    from app.pipeline import _SNAPSHOT_FIELDS
+
+    requirement = Requirement(
+        conversion_id=conversion.id,
+        order=order,
+        category=category,
+        category_source="DEFAULT_LIST",
+        description=description,
+        classification=classification,
+        classification_signal="peab",
+        requirement_type="MEASURABLE",
+        verif_with_bid="jah, sertifikaat",
+        verif_method="Test",
+        verif_stage="SAT kõik",
+        verif_source="MAPPING",
+        verif_description="",
+        comments="",
+        source_segments=list(sids),
+        uncertain=uncertain,
+        uncertain_reason="Mudel ei olnud kindel." if uncertain else None,
+        edited_by_user=raw_description is not None,
+        added_by_hand=added_by_hand,
+        deleted=deleted,
+    )
+    session.add(requirement)
+    session.flush()
+
+    if not added_by_hand:
+        payload = {name: getattr(requirement, name) for name in _SNAPSHOT_FIELDS}
+        payload["source_segments"] = list(payload["source_segments"])
+        payload["description"] = raw_description or description
+        session.add(
+            RequirementSnapshot(
+                requirement_id=requirement.id,
+                conversion_id=conversion.id,
+                order=order,
+                **payload,
+            )
+        )
+        session.flush()
+    return requirement

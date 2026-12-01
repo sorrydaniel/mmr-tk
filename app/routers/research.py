@@ -24,6 +24,7 @@ from app.models import Conversion
 router = APIRouter()
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+CSV_MEDIA_TYPE = "text/csv; charset=utf-8"
 
 
 def _get_conversion(session: Session, conversion_id: int) -> Conversion:
@@ -55,3 +56,13 @@ def research_copy(conversion_id: int, session: Session = Depends(get_db)):
     )
     name = f"uuring_TK_{ascii_filename(conversion.mmr_id)}_{_stamp()}.xlsx"
     return _download(payload, name, XLSX_MEDIA_TYPE)
+
+
+@router.get("/k/{conversion_id}/vordlus.csv")
+def comparison(conversion_id: int, session: Session = Depends(get_db)):
+    """One line per requirement: what the model wrote, what the engineer kept."""
+    conversion = _get_conversion(session, conversion_id)
+    rows = research.research_rows(session, conversion)
+    payload = research.comparison_csv(conversion, rows)
+    name = f"vordlus_{ascii_filename(conversion.mmr_id)}.csv"
+    return _download(payload.encode("utf-8"), name, CSV_MEDIA_TYPE)
