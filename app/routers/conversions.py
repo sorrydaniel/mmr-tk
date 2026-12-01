@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app import research, runner, study
+from app import aspects, research, runner, study
 from app.blinding import ascii_filename as _ascii_filename
 from app.config import MAX_SEGMENTS, MAX_UPLOAD_BYTES
 from app.db import get_db
@@ -217,6 +217,12 @@ def page_context(session: Session, conversion: Conversion) -> dict:
     "order_conflict_arm_a": study.order_conflict(conversion, study.ARM_A),
     "order_overrides": study.overrides(session, conversion),
     "min_gap_days": study.MIN_GAP_DAYS,
+        # Phase 3, and the author's own view only: a reviewer told which aspects the
+        # app already suspects is no longer judging the draft on its merits (SPEC s15).
+        "aspects": aspects.for_conversion(session, conversion),
+        "aspect_states": aspects.STATE_LABELS,
+        "aspect_missing_state": aspects.MISSING_FROM_TK,
+        "aspect_absent_state": aspects.ABSENT_EVERYWHERE,
     }
 
 

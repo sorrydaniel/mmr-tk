@@ -23,6 +23,7 @@ from datetime import datetime
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
+from app import aspects as aspects_module
 from app import settings_store, study
 from app.excel.clean_export import (
     ExportRow,
@@ -109,6 +110,9 @@ class ResearchDoc:
     overview: list[tuple[str, str]]
     rows: list[ResearchRow]
     segments: list[ResearchSegment]
+    # SPEC s14: a red aspect is counted here, with the segment it was read from, so the
+    # heuristic leaves a record rather than only a colour on a screen.
+    aspects: list = field(default_factory=list)
 
 
 def _text(value) -> str:
@@ -216,7 +220,12 @@ def _latest_done_run(session: Session, conversion_id: int) -> Run | None:
     ).first()
 
 
-def overview(session: Session, conversion: Conversion, rows: list[ResearchRow]) -> list[tuple[str, str]]:
+def overview(
+    session: Session,
+    conversion: Conversion,
+    rows: list[ResearchRow],
+    found_aspects: list | None = None,
+) -> list[tuple[str, str]]:
     """Label/value pairs for the workbook's first sheet.
 
     The study-order fields of SPEC s17 are listed while still empty: an analysis script
@@ -282,15 +291,38 @@ def overview(session: Session, conversion: Conversion, rows: list[ResearchRow]) 
         ("muudetud_ridu", str(len(changed_rows))),
         ("muudetud_valju", str(sum(len(row.changed) for row in changed_rows))),
     ]
+
+    # Heuristic, and labelled as such wherever it is read: a stem can match a context
+    # sentence, so this counts candidates for reading, never accuracy (SPEC s14).
+    found_aspects = found_aspects or []
+    out += [
+        ("aspekte_kokku", str(len(found_aspects))),
+        (
+            "aspekte_mmr_mainib_tk_ei_kata",
+            str(len(aspects_module.missing(found_aspects))),
+        ),
+        (
+            "aspekte_kumbki_ei_maini",
+            str(
+                sum(
+                    1
+                    for aspect in found_aspects
+                    if aspect.state == aspects_module.ABSENT_EVERYWHERE
+                )
+            ),
+        ),
+    ]
     return out
 
 
 def research_doc(session: Session, conversion: Conversion) -> ResearchDoc:
     rows = research_rows(session, conversion)
+    found = aspects_module.for_conversion(session, conversion)
     return ResearchDoc(
-        overview=overview(session, conversion, rows),
+        overview=overview(session, conversion, rows, found),
         rows=rows,
         segments=research_segments(session, conversion, rows),
+        aspects=found,
     )
 
 
@@ -305,7 +337,9 @@ CSV_PROVENANCE_LABELS = {
     "verif_source": "verif_allikas",
 }
 
-# Written now, filled in phase 3. See research_export.PHASE_THREE_COLUMNS.
+# Reserved in phase 2 and deliberately still empty here. This file is one line per
+# requirement and Part 2 produces three judgements per requirement, so the per-reviewer
+# export carries them under these same column names instead.
 CSV_PHASE_THREE_COLUMNS = ("lipp", "lipu_markus", "hindaja_kood")
 
 

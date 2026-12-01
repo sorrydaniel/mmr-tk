@@ -4,9 +4,11 @@ This is not built from the RKIK template. The template is a bidder-facing docume
 segment ids, uncertainty colouring and a raw-versus-final comparison have no place in it
 (SPEC s16). So this is a plain workbook, built for the person scoring the study.
 
-Three sheets: `Ülevaade` (one conversion, its latest finished run, the counts), `Nõuded`
-(one row per requirement, every diffable field as an adjacent raw/final pair) and `Lõigud`
-(the numbered MMR, resolving the segment ids the requirement rows cite).
+Four sheets: `Ülevaade` (one conversion, its latest finished run, the counts), `Nõuded`
+(one row per requirement, every diffable field as an adjacent raw/final pair), `Lõigud`
+(the numbered MMR, resolving the segment ids the requirement rows cite) and `Aspektid`
+(the missing-aspect heuristic of SPEC s14, with the segment each red aspect was read
+from).
 
 Marking is a reading aid; the `seisund` and `muudetud_väljad` columns are the truth.
 Uncertainty is a row fill, and a changed final value is **bold rather than filled** --
@@ -29,6 +31,7 @@ from app.research import FIELD_LABELS, ResearchDoc
 SHEET_OVERVIEW = "Ülevaade"
 SHEET_ROWS = "Nõuded"
 SHEET_SEGMENTS = "Lõigud"
+SHEET_ASPECTS = "Aspektid"
 
 HEADER_ROW = 1
 FIRST_DATA_ROW = 2
@@ -56,9 +59,22 @@ PROVENANCE_COLUMNS = (
     ("verif_quote", "verif_tsitaat"),
 )
 
-# Written now, filled in phase 3. Present and empty so the column layout -- and any
-# analysis script written against it today -- survives phase 3 landing.
+# Reserved in phase 2 and deliberately still empty. This sheet is one line per
+# requirement, and Part 2 produces *three* judgements per requirement (SPEC s15), which
+# cannot be written onto one line without picking a reviewer. The per-reviewer export
+# carries them instead, under these same column names.
 PHASE_THREE_COLUMNS = ("lipp", "lipu_märkus", "hindaja_kood")
+
+ASPECT_COLUMNS = (
+    "aspekt",
+    "tüved",
+    "seisund",
+    "mmr_mainib",
+    "tk_katab",
+    "mmr_lõigud",
+    "mmr_tekst",
+    "tk_ridu",
+)
 
 SEGMENT_COLUMNS = (
     "sid",
@@ -217,6 +233,40 @@ def _segments_sheet(wb: Workbook, doc: ResearchDoc) -> None:
             cell.alignment = Alignment(vertical="top", wrap_text=True)
 
 
+def _aspects_sheet(wb: Workbook, doc: ResearchDoc) -> None:
+    """The missing-aspect heuristic, with the segment each red aspect was read from.
+
+    A separate sheet rather than a count on the overview, because SPEC s14 asks for the
+    matching segment to be stored: a red aspect is only worth reading if the sentence it
+    came from is there beside it. `seisund` carries the outcome in full, so a script
+    never has to infer it from the two booleans.
+    """
+    ws = wb.create_sheet(SHEET_ASPECTS)
+    headers = list(ASPECT_COLUMNS)
+    _write_header(ws, headers)
+    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["B"].width = 26
+    ws.column_dimensions["C"].width = 14
+    ws.column_dimensions["G"].width = 70
+
+    for aspect in doc.aspects:
+        ws.append(
+            [
+                aspect.name,
+                ", ".join(aspect.stems),
+                aspect.state,
+                "jah" if aspect.in_mmr else "ei",
+                "jah" if aspect.in_tk else "ei",
+                ", ".join(aspect.mmr_segments),
+                aspect.mmr_text,
+                ", ".join(str(row_id) for row_id in aspect.tk_rows),
+            ]
+        )
+    for row in ws.iter_rows(min_row=FIRST_DATA_ROW, min_col=7, max_col=7):
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+
+
 def build_workbook(doc: ResearchDoc, *, uncertain_fill: str) -> Workbook:
     """`uncertain_fill` is required on purpose: the colour is a setting, not a constant,
     and a default here would drift from Settings without anyone noticing."""
@@ -224,6 +274,7 @@ def build_workbook(doc: ResearchDoc, *, uncertain_fill: str) -> Workbook:
     _overview_sheet(wb, doc)
     _rows_sheet(wb, doc, (uncertain_fill or "").strip())
     _segments_sheet(wb, doc)
+    _aspects_sheet(wb, doc)
     return wb
 
 

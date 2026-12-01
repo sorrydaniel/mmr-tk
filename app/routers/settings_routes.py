@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
+from app import aspects as aspects_module
 from app import settings_store
 from app.db import get_db
 from app.models import PROCUREMENT_PROFILES, REQUIREMENT_TYPES, Conversion
@@ -37,6 +38,7 @@ def _page(request: Request, session: Session, message: str | None, error: str | 
         request,
         "settings.html",
         {
+            "aspects_text": aspects_text(aspects_module.stems_setting(session)),
             "conversions": list(
                 session.scalars(select(Conversion).order_by(desc(Conversion.created_at)))
             ),
@@ -51,6 +53,35 @@ def _page(request: Request, session: Session, message: str | None, error: str | 
             "error": error,
         },
     )
+
+
+def aspects_text(aspects: dict[str, list[str]]) -> str:
+    """`Nimi: tüvi1, tüvi2` per line - one textarea instead of a grid of inputs.
+
+    The list is short and rarely changed, and a reader needs to see the whole thing at
+    once to notice that two aspects share a stem.
+    """
+    return "\n".join(f"{name}: {', '.join(stems)}" for name, stems in aspects.items())
+
+
+def parse_aspects(raw: str) -> dict[str, list[str]]:
+    """Refuses a malformed line rather than silently dropping an aspect: a stem list
+    that quietly lost "garantii" would make every TK look complete."""
+    out: dict[str, list[str]] = {}
+    for line in (raw or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        name, separator, stems = line.partition(":")
+        if not separator or not name.strip():
+            raise ValueError(
+                f"Rida „{line}“ ei ole kujul „Nimi: tüvi1, tüvi2“."
+            )
+        cleaned = [stem.strip() for stem in stems.split(",") if stem.strip()]
+        if not cleaned:
+            raise ValueError(f"Aspektil „{name.strip()}“ ei ole ühtegi tüve.")
+        out[name.strip()] = cleaned
+    return out
 
 
 @router.get("/seaded")
@@ -123,6 +154,20 @@ async def save_settings(request: Request, session: Session = Depends(get_db)):
             for requirement_type, fields in types.items():
                 current.setdefault(profile, {}).setdefault(requirement_type, {}).update(fields)
         settings_store.set_json(session, settings_store.VERIF_MAPPING, current)
+
+    if settings_store.MISSING_ASPECTS in form:
+        try:
+            parsed = parse_aspects(str(form.get(settings_store.MISSING_ASPECTS) or ""))
+        except ValueError as exc:
+            error = str(exc)
+        else:
+            # An empty box restores the seeded list rather than disabling the panel: an
+            # aspect list of nothing would report every TK as complete.
+            settings_store.set_json(
+                session,
+                settings_store.MISSING_ASPECTS,
+                parsed or settings_store.DEFAULT_MISSING_ASPECTS,
+            )
 
     if settings_store.HINDA_SHOW_HINTS in form:
         settings_store.set_value(

@@ -1,0 +1,64 @@
+<section class="mt-5 rounded-xl border border-slate-200 bg-white p-5">
+  <div class="flex flex-wrap items-center gap-2">
+    <h3 class="text-sm font-semibold text-slate-800">Puuduvad aspektid</h3>
+    <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-slate-500">heuristiline</span>
+  </div>
+  <p class="mt-1 text-xs text-slate-500">
+    Tüvede otsing, mitte täpsusmõõt: tüvi võib tabada kontekstilauset, millest rida ei
+    pidanudki tulema, ja nõue võib aspekti katta sõnadega, milles tüve ei ole. Hindaja
+    seda paneeli ei näe. Tüvesid saab muuta Seadetes.
+  </p>
+
+  {% set reds = aspects | selectattr('state', 'equalto', aspect_missing_state) | list %}
+  {% set greys = aspects | selectattr('state', 'equalto', aspect_absent_state) | list %}
+  {% set covered = aspects | rejectattr('state', 'equalto', aspect_missing_state)
+                           | rejectattr('state', 'equalto', aspect_absent_state) | list %}
+
+  {% if reds %}
+    <div class="mt-4 space-y-2">
+      {% for aspect in reds %}
+        <div class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-sm font-medium text-rose-900">{{ aspect.name }}</span>
+            <span class="text-xs text-rose-800">{{ aspect_states[aspect.state] }}</span>
+            <span class="font-mono text-[10px] text-rose-700">{{ aspect.mmr_segments | join(', ') }}</span>
+          </div>
+          {% if aspect.mmr_text %}
+            <p class="mt-1 whitespace-pre-line text-xs text-rose-900">{{ aspect.mmr_text }}</p>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="mt-4 text-sm text-slate-600">
+      Ühtegi aspekti, mida MMR mainib ja TK ei kata, ei leitud.
+    </p>
+  {% endif %}
+
+  {% if greys %}
+    <div class="mt-4">
+      <h4 class="text-xs font-semibold uppercase tracking-wide text-slate-500">Kumbki ei maini</h4>
+      <p class="mt-1 text-xs text-slate-500">
+        See ei ole mudeli viga – MMR ise vaikib. Kui hange seda nõuab, lisa rida käsitsi.
+      </p>
+      <div class="mt-2 flex flex-wrap gap-1.5">
+        {% for aspect in greys %}
+          <span class="rounded-lg border border-slate-200 bg-slate-100 px-2 py-1 text-xs text-slate-600"
+                title="tüved: {{ aspect.stems | join(', ') }}">{{ aspect.name }}</span>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+
+  {% if covered %}
+    <div class="mt-4">
+      <h4 class="text-xs font-semibold uppercase tracking-wide text-slate-500">Kaetud</h4>
+      <div class="mt-2 flex flex-wrap gap-1.5">
+        {% for aspect in covered %}
+          <span class="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs text-emerald-800"
+                title="{{ aspect.tk_rows | length }} rida">{{ aspect.name }}</span>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+</section>
