@@ -12,12 +12,14 @@ and raises TypeError in the tests - or the other way round, which is worse.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app.models import AnswerKey, Conversion
+from app import settings_store
+from app.models import ASSIGNED_ORDERS, AnswerKey, Conversion
 
 
 def utc(value: datetime | None) -> datetime | None:
@@ -66,3 +68,100 @@ def refresh_key_flag(session: Session, conversion: Conversion) -> None:
     if key.timing_violation != late:
         key.timing_violation = late
         session.flush()
+
+
+# --- the order the two arms were produced in -------------------------------------------
+
+# SPEC s17: the second arm starting less than a week after the first is recorded, not
+# blocked. The design is counterbalanced, so there is no "right" arm to go first.
+MIN_GAP_DAYS = 7.0
+
+LLM = "llm"
+ARM_A = "arm_a"
+
+ACTION_LABELS = {LLM: "mudeli käivitus", ARM_A: "arm A import"}
+
+
+def _overrides_key(conversion: Conversion) -> str:
+    return f"order_overrides_{conversion.id}"
+
+
+def overrides(session: Session, conversion: Conversion) -> list[dict]:
+    """Recorded order overrides, oldest first.
+
+    Kept in the settings table rather than in a column on `conversion`, because phase 2
+    ships as code only: the conversion table already holds real study data, and SPEC s2
+    forbids migrating it. The flag itself lives in `order_violation`, which is a real
+    column; this is the human-readable detail behind it.
+    """
+    raw = settings_store.get(session, _overrides_key(conversion))
+    if not raw:
+        return []
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    return value if isinstance(value, list) else []
+
+
+def order_conflict(conversion: Conversion, action: str) -> str:
+    """"" when this action fits the assigned order, otherwise why it does not.
+
+    `A_FIRST` means the human writes the TK before seeing the model's; `B_FIRST` means
+    the reverse. Running the second arm first does not invalidate the pair, it just has
+    to be visible in the record, so this returns a warning rather than a refusal.
+    """
+    assigned = conversion.assigned_order
+    if assigned not in ASSIGNED_ORDERS:
+        return ""
+    if action == LLM and assigned == "A_FIRST" and conversion.arm_a_imported_at is None:
+        return (
+            "Määratud järjekord on A_FIRST: käsitsi koostatud TK peaks olema imporditud "
+            "enne mudeli käivitamist."
+        )
+    if action == ARM_A and assigned == "B_FIRST" and conversion.first_llm_run_at is None:
+        return (
+            "Määratud järjekord on B_FIRST: mudel peaks olema käivitatud enne käsitsi "
+            "koostatud TK importimist."
+        )
+    return ""
+
+
+def record_override(session: Session, conversion: Conversion, action: str, reason: str) -> None:
+    """Write the override down and flag the conversion. Never blocks the action."""
+    entry = {
+        "aeg": datetime.now(timezone.utc).isoformat(),
+        "tegevus": ACTION_LABELS.get(action, action),
+        "pohjus": reason,
+    }
+    settings_store.set_json(session, _overrides_key(conversion), overrides(session, conversion) + [entry])
+    conversion.order_violation = True
+    session.flush()
+
+
+def gap_days(conversion: Conversion) -> float | None:
+    stamps = arm_timestamps(conversion)
+    if len(stamps) < 2:
+        return None
+    return abs((stamps[0] - stamps[1]).total_seconds()) / 86400.0
+
+
+def refresh(session: Session, conversion: Conversion) -> None:
+    """Recompute the gap and the flag, and re-check the answer key.
+
+    Called whenever an arm appears. `order_violation` means "something about the order of
+    this conversion needs reading before trusting its numbers": either the arms were less
+    than a week apart, or an override was recorded.
+    """
+    gap = gap_days(conversion)
+    conversion.order_gap_days = gap
+    too_close = gap is not None and gap < MIN_GAP_DAYS
+    conversion.order_violation = bool(too_close or overrides(session, conversion))
+    session.flush()
+    refresh_key_flag(session, conversion)
+
+
+def set_assigned_order(session: Session, conversion: Conversion, value: str) -> None:
+    conversion.assigned_order = value if value in ASSIGNED_ORDERS else None
+    session.flush()
+    refresh(session, conversion)

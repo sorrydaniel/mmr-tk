@@ -274,6 +274,9 @@ async def import_manual_tk(
     if error:
         return _page_with_error(request, session, conversion, import_error=error)
 
+    # Read before the import stamps arm A, or the conflict would resolve itself.
+    conflict = study.order_conflict(conversion, study.ARM_A)
+
     record = ManualImport(
         conversion_id=conversion.id,
         filename=upload.filename[:300],
@@ -290,9 +293,11 @@ async def import_manual_tk(
     if conversion.arm_a_imported_at is None:
         conversion.arm_a_imported_at = record.imported_at
     session.flush()
-    # An arm appearing can turn an answer key late, so the flag is re-evaluated here
-    # rather than only at upload.
-    study.refresh_key_flag(session, conversion)
+    if conflict:
+        study.record_override(session, conversion, study.ARM_A, conflict)
+    # An arm appearing recomputes the gap and can turn an answer key late, so the
+    # bookkeeping is refreshed here rather than only where each artefact is created.
+    study.refresh(session, conversion)
     return RedirectResponse(f"/k/{conversion.id}", status_code=303)
 
 
@@ -348,4 +353,19 @@ async def upload_answer_key(
     session.flush()
     key.timing_violation = study.key_is_late(key, conversion)
     session.flush()
+    return RedirectResponse(f"/k/{conversion.id}", status_code=303)
+
+
+@router.post("/k/{conversion_id}/jarjekord")
+async def set_assigned_order(
+    request: Request, conversion_id: int, session: Session = Depends(get_db)
+):
+    """Which arm this conversion is supposed to be produced in.
+
+    Counterbalanced across the study, so this is a per-conversion assignment made in
+    advance rather than a global rule.
+    """
+    conversion = _get_conversion(session, conversion_id)
+    form = await request.form()
+    study.set_assigned_order(session, conversion, str(form.get("assigned_order", "")))
     return RedirectResponse(f"/k/{conversion.id}", status_code=303)

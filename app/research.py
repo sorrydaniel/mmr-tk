@@ -246,6 +246,7 @@ def overview(session: Session, conversion: Conversion, rows: list[ResearchRow]) 
         ("esimene_mudeli_kaivitus", _iso(conversion.first_llm_run_at)),
         ("vahe_paevades", _text(conversion.order_gap_days)),
         ("jarjekorra_rikkumine", _bool(conversion.order_violation)),
+        ("jarjekorra_erandeid", str(len(study.overrides(session, conversion)))),
     ]
 
     key = study.answer_key(session, conversion)

@@ -13,6 +13,7 @@ from app.blinding import ascii_filename as _ascii_filename
 from app.config import MAX_SEGMENTS, MAX_UPLOAD_BYTES
 from app.db import get_db
 from app.models import (
+    ASSIGNED_ORDERS,
     CLASSIFICATIONS,
     PROCUREMENT_PROFILES,
     VERIF_METHODS,
@@ -211,6 +212,11 @@ def page_context(session: Session, conversion: Conversion) -> dict:
         "variant_reasons": research.variant_reasons(session, conversion),
         "manual_import": research.latest_manual_import(session, conversion),
     "answer_key": study.answer_key(session, conversion),
+    "assigned_orders": ASSIGNED_ORDERS,
+    "order_conflict_llm": study.order_conflict(conversion, study.LLM),
+    "order_conflict_arm_a": study.order_conflict(conversion, study.ARM_A),
+    "order_overrides": study.overrides(session, conversion),
+    "min_gap_days": study.MIN_GAP_DAYS,
     }
 
 
@@ -230,7 +236,14 @@ def delete(conversion_id: int, session: Session = Depends(get_db)):
 @router.post("/k/{conversion_id}/konverteeri")
 def convert(request: Request, conversion_id: int, session: Session = Depends(get_db)):
     conversion = _get_conversion(session, conversion_id)
+    # Checked before queue_run, which stamps first_llm_run_at and would make the
+    # conflict disappear before it could be recorded. The run is never blocked: the
+    # design is counterbalanced, so running this arm first is a decision, not an error.
+    conflict = study.order_conflict(conversion, study.LLM)
     run = runner.queue_run(session, conversion)
+    if conflict:
+        study.record_override(session, conversion, study.LLM, conflict)
+    study.refresh(session, conversion)
     session.commit()
     runner.spawn(run.id)
     return render(
