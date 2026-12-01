@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import study
+from app import settings_store, study
 
 from app.models import (
     FLAG_VALUES,
@@ -399,3 +399,28 @@ def reviews_by_reviewer(session: Session, conversion: Conversion) -> dict[str, R
         select(Review).where(Review.conversion_id == conversion.id, Review.mode == HINDA)
     )
     return {row.reviewer_code: row for row in rows if row.reviewer_code}
+
+
+# --- what Hinda shows and hides --------------------------------------------------------
+#
+# Two groups, and only one of them is a setting (SPEC s15).
+#
+# `hinda_show_hints` (default true) decides whether the reviewer gets the numbered MMR,
+# the per-row source-segment links and the `uncertain` highlight with its reason. Those
+# are part of what Part 2 tests, and turning them off is the second condition of the
+# hints-vs-no-hints study in the backlog.
+#
+# The rest is hidden unconditionally and no setting can reveal it: `category_source`,
+# `classification_signal`, the missing-aspects panel, run metadata, and anything about
+# another reviewer. A reviewer told which word triggered the classification, or which
+# rows the heuristic already suspects, is no longer judging the draft on its merits -
+# they are checking the app's homework.
+
+TRUE_VALUES = ("true", "1", "on", "jah")
+
+
+def show_hints(session: Session) -> bool:
+    return (
+        settings_store.get(session, settings_store.HINDA_SHOW_HINTS).strip().lower()
+        in TRUE_VALUES
+    )

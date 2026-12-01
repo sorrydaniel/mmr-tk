@@ -152,12 +152,17 @@
         <input type="checkbox" name="hinda_show_hints" value="on" class="mt-0.5"
                {% if values.hinda_show_hints == 'true' %}checked{% endif %}>
         <span>
-          Näita hindajatele ebaselge rea esiletõstet ja allikaviiteid
+          Näita hindajatele nummerdatud MMR-i, allikaviiteid ja ebaselge rea esiletõstet
           <span class="block text-xs text-slate-500">
             Need on osa sellest, mida uuring testib. Väljalülitamine annab „ilma vihjeteta“ tingimuse.
           </span>
         </span>
       </label>
+      <p class="mt-3 text-xs text-slate-500">
+        Sõltumata sellest seadest ei näe hindaja kunagi kategooria allika märgist,
+        klassifikatsiooni signaalsõna, puuduvate aspektide paneeli, käivituse andmeid
+        ega teiste hindajate tööd.
+      </p>
     </section>
 
     <div class="flex gap-2">

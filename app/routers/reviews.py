@@ -74,9 +74,7 @@ def hinda_context(session: Session, conversion: Conversion, code: str) -> dict:
         "conversion": conversion,
         "reviewer_mode": True,
         "reviewer_code": code,
-        # Wired to the hinda_show_hints setting below; the default is true, and the
-        # hints are part of what Part 2 tests (SPEC s15).
-        "show_hints": True,
+        "show_hints": reviewing.show_hints(session),
         "requirements": requirements,
         "segments": segments,
         "segment_text": {seg.sid: seg.text for seg in segments},
@@ -164,8 +162,7 @@ def _row_response(
             "conversion": requirement.conversion,
             "reviewer_mode": True,
             "reviewer_code": code,
-            # As in hinda_context: wired to hinda_show_hints below.
-            "show_hints": True,
+            "show_hints": reviewing.show_hints(session),
             "segment_text": {seg.sid: seg.text for seg in segments},
             # A one-entry map, same shape the table builds, so the partial has one way
             # of finding a flag whether it is rendered alone or in the table.
