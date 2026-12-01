@@ -434,6 +434,11 @@ No strict A-first rule — the design is counterbalanced.
 - The **answer key** is uploaded per conversion as a separate **locked** artefact with its own
   timestamp, which must be **earlier than both arms**; flagged if not.
 - All timestamps, the gap, the assigned order and the flags go into the research export.
+- Neither order rule blocks the action: the author is warned, the action proceeds, and the
+  override is written down. `order_violation` therefore means "the order of this
+  conversion needs reading before trusting its numbers" — either arms under 7 days apart
+  or a recorded override. The override's text lives in the `setting` table, keyed per
+  conversion, because phase 2 must not migrate `conversion`.
 
 Per-field columns are scored against written criteria in the author's scoring guide, never
 against identity with the author's wording — otherwise "different but equally valid" counts as

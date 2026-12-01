@@ -13,13 +13,13 @@ mudeli tööd saab mõõta.
 
 ## Olek
 
-**Faas 1 valmis. Faasi 2 ekspordipool valmis:** uuringu koopia (.xlsx), võrdlus-CSV, puhas
-TK iga uuringuharu kohta (toores / lõplik / käsitsi), pimendatud failinimed ja
-`Pimehindamise pakett` – segatud zip koos eraldi võtmefailiga.
+**Faasid 1 ja 2 valmis.** Faas 2 andis uuringu koopia (.xlsx), võrdlus-CSV, puhta TK iga
+uuringuharu kohta (toores / lõplik / käsitsi), pimendatud failinimed, `Pimehindamise
+paketi` – segatud zip koos eraldi võtmefailiga –, käsitsi koostatud TK impordi (arm A),
+lukus vastuste võtme ja järjekorra arvestuse (määratud haru, harude vahe, erandid).
 
-Faasist 2 on veel tegemata käsitsi TK import (arm A), vastuste võti ja järjekorra
-kontroll. Faas 3 (Hinda-režiim kolmele hindajale) on kirjeldatud, tabelid olemas, kood
-veel kirjutamata.
+Faas 3 (Hinda-režiim kolmele hindajale) on kirjeldatud, tabelid olemas, kood veel
+kirjutamata.
 
 ## Juurutamine
 

@@ -46,17 +46,16 @@ LLM mode, and the clean TK downloads in the real template layout.
 
 ## Phase 2 — Part 1 research tooling
 
-The export half is done. The three items left are the ones that write data *into* the
-study rather than out of it.
+Done. Phase 3 can start as soon as Part 1 drafts exist.
 
 - [x] Research copy export (segment ids, uncertain, raw vs final, changed fields)
 - [x] Comparison CSV: raw, final, changed fields, flag, note, deleted/added
 - [x] Clean export for the raw snapshot, the final version and the manual arm, identical format
 - [x] Blinded filenames `TK_<mmr_id>_<6-char code>.xlsx`, workbook metadata stripped
 - [x] `Pimehindamise pakett`: shuffled zip + separate key CSV
-- [ ] `Impordi käsitsi TK (.xlsx)` — parse a filled RKIK template, store as arm A, normalise through the same exporter
-- [ ] Answer-key upload per conversion: locked artefact, own timestamp, flagged if not earlier than both arms
-- [ ] `assigned_order`, arm timestamps, 7-day gap, `order_violation`, override recording
+- [x] `Impordi käsitsi TK (.xlsx)` — parse a filled RKIK template, store as arm A, normalise through the same exporter
+- [x] Answer-key upload per conversion: locked artefact, own timestamp, flagged if not earlier than both arms
+- [x] `assigned_order`, arm timestamps, 7-day gap, `order_violation`, override recording
 
 ---
 
@@ -88,6 +87,9 @@ study rather than out of it.
 ## Deferred / open
 
 - `class_fill_N` and `class_fill_OP` hex values — unknown until a real filled TK is opened.
+- Order overrides are recorded in the `setting` table, keyed per conversion, because
+  phase 2 may not migrate the `conversion` table. If per-conversion notes are ever needed
+  for anything else, that is the point to add a real column.
 - Per-user accounts. Nothing hard-codes a single user, so this is a migration plus a login
   change, not a rewrite.
 - Whether `MOTS` needs its own verification mapping column (currently copies `COTS`).

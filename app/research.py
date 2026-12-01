@@ -244,7 +244,10 @@ def overview(session: Session, conversion: Conversion, rows: list[ResearchRow]) 
         ("assigned_order", _text(conversion.assigned_order)),
         ("arm_a_imporditud", _iso(conversion.arm_a_imported_at)),
         ("esimene_mudeli_kaivitus", _iso(conversion.first_llm_run_at)),
-        ("vahe_paevades", _text(conversion.order_gap_days)),
+        (
+            "vahe_paevades",
+            f"{conversion.order_gap_days:.3f}" if conversion.order_gap_days is not None else "",
+        ),
         ("jarjekorra_rikkumine", _bool(conversion.order_violation)),
         ("jarjekorra_erandeid", str(len(study.overrides(session, conversion)))),
     ]
