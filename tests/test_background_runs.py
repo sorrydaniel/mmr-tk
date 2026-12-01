@@ -78,3 +78,23 @@ def test_inline_mode_still_runs_to_completion(seeded):
     assert runner.spawn(run.id, mock_delay=0.0) is None
     session.expire_all()
     assert session.get(Run, run.id).status == "done"
+
+
+def test_a_run_can_still_be_started_after_a_shutdown(seeded, background):
+    """The thread pool used to be built once at import and closed for good on shutdown.
+
+    An application lifespan ending therefore left the process unable to start a single
+    conversion: `spawn` raised "cannot schedule new futures after shutdown". In the
+    deployment that is the shape of a restart handled badly; in the suite it showed up
+    as any test file that opens a TestClient breaking the ones that run after it.
+    """
+    session = seeded
+    _conversion, run = _queue(session)
+
+    runner.shutdown()
+    future = runner.spawn(run.id, mock_delay=0.0)
+    assert future is not None
+    future.result(timeout=30)
+
+    session.expire_all()
+    assert session.get(Run, run.id).status == "done"

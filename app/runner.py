@@ -9,6 +9,7 @@ orphaned runs are failed on startup instead of sitting at "calling" forever.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -35,8 +36,19 @@ from app.segmentation import Seg, numbered_text, segment_text
 logger = logging.getLogger(__name__)
 
 # Two workers: one conversion at a time is the realistic load, one spare so a second
-# click is not stuck behind it.
-_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mmrtk-run")
+# click is not stuck behind it. Created on demand rather than at import, because a pool
+# that has been shut down can never accept work again: one application lifespan ending
+# would otherwise leave the next one unable to start a single conversion.
+_executor: ThreadPoolExecutor | None = None
+_executor_lock = threading.Lock()
+
+
+def _pool() -> ThreadPoolExecutor:
+    global _executor
+    with _executor_lock:
+        if _executor is None:
+            _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mmrtk-run")
+        return _executor
 
 # Tests set this so a run completes before the assertion that follows it.
 INLINE = False
@@ -260,9 +272,17 @@ def spawn(run_id: int, *, mock_delay: float | None = None):
     if INLINE:
         _run_body(run_id, mock_delay, queued_at)
         return None
-    return _executor.submit(_run_body, run_id, mock_delay, queued_at)
+    return _pool().submit(_run_body, run_id, mock_delay, queued_at)
 
 
 def shutdown() -> None:
-    """Stop accepting work at shutdown; anything in flight is recovered on next boot."""
-    _executor.shutdown(wait=False, cancel_futures=True)
+    """Stop accepting work at shutdown; anything in flight is recovered on next boot.
+
+    The pool is dropped rather than only closed, so a later lifespan in the same process
+    builds a fresh one instead of raising "cannot schedule new futures after shutdown".
+    """
+    global _executor
+    with _executor_lock:
+        pool, _executor = _executor, None
+    if pool is not None:
+        pool.shutdown(wait=False, cancel_futures=True)
