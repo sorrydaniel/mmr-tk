@@ -9,22 +9,27 @@ one module's business.
 from __future__ import annotations
 
 import io
+import random
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app import blinding, research, settings_store
 from app.blinding import ascii_filename
 from app.db import get_db
+from app.excel import packet as packet_builder
 from app.excel import research_export
 from app.models import Conversion
+from app.web import render
 
 router = APIRouter()
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 CSV_MEDIA_TYPE = "text/csv; charset=utf-8"
+ZIP_MEDIA_TYPE = "application/zip"
 
 
 def _get_conversion(session: Session, conversion_id: int) -> Conversion:
@@ -85,3 +90,140 @@ def clean_variant(conversion_id: int, variant: str, session: Session = Depends(g
     code = blinding.code_for(session, conversion.id, arm, kind)
     name = blinding.blinded_filename(conversion.mmr_id, code)
     return _download(payload, name, XLSX_MEDIA_TYPE)
+
+
+# --- the blind-review packet -----------------------------------------------------------
+
+
+def _sidebar(session: Session) -> list[Conversion]:
+    return list(session.scalars(select(Conversion).order_by(desc(Conversion.created_at))))
+
+
+def _packet_page(request: Request, session: Session, error: str | None = None, status_code: int = 200):
+    conversions = _sidebar(session)
+    return render(
+        request,
+        "packet.html",
+        {
+            "conversions": conversions,
+            "selected": None,
+            "rows": [
+                (conversion, research.variant_reasons(session, conversion))
+                for conversion in conversions
+            ],
+            "variants": research.VARIANTS,
+            "variant_labels": research.VARIANT_LABELS,
+            "error": error,
+        },
+        status_code=status_code,
+    )
+
+
+def _parse_selection(values: list[str]) -> list[tuple[int, str]]:
+    """`valik` arrives as "<conversion id>:<variant>" so one field name carries the whole
+    grid and a test can post a selection without reverse-engineering field names."""
+    out: list[tuple[int, str]] = []
+    for value in values:
+        conversion_id, _, variant = str(value).partition(":")
+        if variant not in research.VARIANTS:
+            continue
+        try:
+            out.append((int(conversion_id), variant))
+        except ValueError:
+            continue
+    # Deduplicated, and ordered so the key file reads conversion by conversion.
+    return sorted(set(out), key=lambda pair: (pair[0], research.VARIANTS.index(pair[1])))
+
+
+def _packet_contents(
+    session: Session, selection: list[tuple[int, str]], rng: random.Random
+) -> tuple[list[packet_builder.PacketFile], list[blinding.KeyEntry]]:
+    files: list[packet_builder.PacketFile] = []
+    entries: list[blinding.KeyEntry] = []
+
+    for conversion_id, variant in selection:
+        conversion = _get_conversion(session, conversion_id)
+        try:
+            payload = research.clean_variant_bytes(session, conversion, variant)
+        except research.VariantUnavailable:
+            # Selected but empty: skipped, rather than failing a packet that is otherwise
+            # ready. The key file then simply does not mention it.
+            continue
+        arm, kind = research.VARIANT_ARM_CODE[variant]
+        code = blinding.code_for(session, conversion.id, arm, kind, rng=rng)
+        name = blinding.blinded_filename(conversion.mmr_id, code)
+        files.append(packet_builder.PacketFile(filename=name, payload=payload))
+        entries.append(
+            blinding.KeyEntry(
+                code=code,
+                filename=name,
+                conversion_id=conversion.id,
+                mmr_id=conversion.mmr_id,
+                title=conversion.title,
+                arm=arm,
+                variant=kind,
+                created_at=blinding.code_created_at(session, code),
+            )
+        )
+    return files, entries
+
+
+def _seed(raw: str) -> str:
+    """A blank field still gets a seed, so every packet is reproducible and the key
+    records how."""
+    return (raw or "").strip() or str(random.randrange(1, 10**9))
+
+
+def _streams(seed: str) -> tuple[random.Random, random.Random]:
+    """Two independent streams from one seed: one draws codes, one orders the archive.
+
+    They must not share a generator. Codes are allocated once and reused, so a rebuilt
+    packet draws nothing - and a shared stream would then be in a different state at
+    shuffle time and order the same files differently, destroying the reproducibility
+    the seed exists to give.
+    """
+    return random.Random(f"{seed}:codes"), random.Random(f"{seed}:order")
+
+
+@router.get("/pakett")
+def packet_page(request: Request, session: Session = Depends(get_db)):
+    return _packet_page(request, session)
+
+
+@router.post("/pakett/zip")
+async def packet_zip(request: Request, session: Session = Depends(get_db)):
+    form = await request.form()
+    selection = _parse_selection(form.getlist("valik"))
+    if not selection:
+        return _packet_page(request, session, "Vali vähemalt üks fail.", status_code=400)
+
+    seed = _seed(form.get("seeme", ""))
+    code_rng, order_rng = _streams(seed)
+    files, _ = _packet_contents(session, selection, code_rng)
+    if not files:
+        return _packet_page(
+            request, session, "Valitud variantides ei ole ühtegi nõuderida.", status_code=400
+        )
+
+    payload = packet_builder.build_packet(files, rng=order_rng)
+    name = f"pimehindamine_{_stamp()}.zip"
+    return _download(payload, name, ZIP_MEDIA_TYPE)
+
+
+@router.post("/pakett/voti.csv")
+async def packet_key(request: Request, session: Session = Depends(get_db)):
+    """Downloaded separately from the packet on purpose: one archive holding both would
+    destroy the blinding the moment it was opened. The key is reconstructible from the
+    stored codes at any time, so losing it costs nothing and opening it early costs the
+    study."""
+    form = await request.form()
+    selection = _parse_selection(form.getlist("valik"))
+    if not selection:
+        return _packet_page(request, session, "Vali vähemalt üks fail.", status_code=400)
+
+    seed = _seed(form.get("seeme", ""))
+    code_rng, _ = _streams(seed)
+    _, entries = _packet_contents(session, selection, code_rng)
+    payload = blinding.key_csv(entries, seed=seed)
+    name = f"VOTI_pimehindamine_{_stamp()}.csv"
+    return _download(payload.encode("utf-8"), name, CSV_MEDIA_TYPE)

@@ -155,3 +155,8 @@ def key_csv(entries: list[KeyEntry], *, seed: str = "") -> str:
             ]
         )
     return "\ufeff" + buffer.getvalue()
+
+
+def code_created_at(session: Session, code: str) -> datetime | None:
+    row = session.scalars(select(BlindCode).where(BlindCode.code == code)).first()
+    return row.created_at if row is not None else None

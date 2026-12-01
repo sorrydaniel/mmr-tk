@@ -13,8 +13,13 @@ mudeli tööd saab mõõta.
 
 ## Olek
 
-**Faas 1 valmis.** Faas 2 (uurimiseksport, pime pakett, käsitsi TK import, vastuste võti) ja
-faas 3 (Hinda-režiim kolmele hindajale) on kirjeldatud, tabelid olemas, kood veel kirjutamata.
+**Faas 1 valmis. Faasi 2 ekspordipool valmis:** uuringu koopia (.xlsx), võrdlus-CSV, puhas
+TK iga uuringuharu kohta (toores / lõplik / käsitsi), pimendatud failinimed ja
+`Pimehindamise pakett` – segatud zip koos eraldi võtmefailiga.
+
+Faasist 2 on veel tegemata käsitsi TK import (arm A), vastuste võti ja järjekorra
+kontroll. Faas 3 (Hinda-režiim kolmele hindajale) on kirjeldatud, tabelid olemas, kood
+veel kirjutamata.
 
 ## Juurutamine
 

@@ -46,11 +46,14 @@ LLM mode, and the clean TK downloads in the real template layout.
 
 ## Phase 2 — Part 1 research tooling
 
-- [ ] Research copy export (segment ids, uncertain, raw vs final, changed fields)
-- [ ] Comparison CSV: raw, final, changed fields, flag, note, deleted/added
-- [ ] Clean export for the raw snapshot, the final version and the manual arm, identical format
-- [ ] Blinded filenames `TK_<mmr_id>_<6-char code>.xlsx`, workbook metadata stripped
-- [ ] `Pimehindamise pakett`: shuffled zip + separate key CSV
+The export half is done. The three items left are the ones that write data *into* the
+study rather than out of it.
+
+- [x] Research copy export (segment ids, uncertain, raw vs final, changed fields)
+- [x] Comparison CSV: raw, final, changed fields, flag, note, deleted/added
+- [x] Clean export for the raw snapshot, the final version and the manual arm, identical format
+- [x] Blinded filenames `TK_<mmr_id>_<6-char code>.xlsx`, workbook metadata stripped
+- [x] `Pimehindamise pakett`: shuffled zip + separate key CSV
 - [ ] `Impordi käsitsi TK (.xlsx)` — parse a filled RKIK template, store as arm A, normalise through the same exporter
 - [ ] Answer-key upload per conversion: locked artefact, own timestamp, flagged if not earlier than both arms
 - [ ] `assigned_order`, arm timestamps, 7-day gap, `order_violation`, override recording

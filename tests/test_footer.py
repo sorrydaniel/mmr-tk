@@ -14,7 +14,7 @@ from app.config import reload_config
 FOOTER = "© 2026 Daniel Kivi. Built with Claude Code"
 
 
-@pytest.mark.parametrize("path", ["/", "/uus", "/k/1", "/logi", "/seaded"])
+@pytest.mark.parametrize("path", ["/", "/uus", "/k/1", "/logi", "/pakett", "/seaded"])
 def test_footer_on_every_layout_page(client, path):
     response = client.get(path)
     assert response.status_code == 200
