@@ -19,9 +19,12 @@ identify who said a row was wrong.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from app import study
 
 from app.models import (
     FLAG_VALUES,
@@ -29,6 +32,7 @@ from app.models import (
     MissingNote,
     Requirement,
     RequirementFlag,
+    Review,
     Segment,
 )
 
@@ -188,6 +192,7 @@ def reviewer_codes(session: Session, conversion: Conversion) -> list[str]:
     for column, model in (
         (RequirementFlag.reviewer_code, RequirementFlag),
         (MissingNote.reviewer_code, MissingNote),
+        (Review.reviewer_code, Review),
     ):
         codes.update(
             session.scalars(select(column).where(model.conversion_id == conversion.id))
@@ -279,3 +284,118 @@ def missing_notes_by_reviewer(
     for note in rows:
         out.setdefault(note.reviewer_code, []).append(note)
     return out
+
+
+# --- the timer -------------------------------------------------------------------------
+#
+# How long a reviewer spent is study data, not a convenience: review time beside flag
+# counts is what says whether the hints made anyone faster (SPEC s15, and the hints-vs-no-
+# hints study in the backlog). So it is measured per (conversion, reviewer_code) and
+# stored to one decimal of a minute.
+#
+# `Review` carries one row per pair. Time arrives in segments, because a reviewer closes
+# the tab and comes back: `started_at` is the current segment's start, `ended_at` is when
+# the last one was stopped, and `minutes` is the accumulated total of the stopped ones.
+# Re-opening the page does not restart a running segment, so a refresh costs nothing.
+
+HINDA = "HINDA"
+
+# A tab left open overnight would otherwise record nine hours of "review". A segment
+# longer than this is treated as abandoned and closed at the cap: the number stays
+# usable, and started_at / ended_at remain in the export for anyone who wants to check.
+SEGMENT_CAP_MINUTES = 240.0
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _segment_minutes(review: Review, now: datetime) -> float:
+    """Minutes of the currently open segment, capped. 0.0 when none is open."""
+    if review.ended_at is not None:
+        return 0.0
+    started = study.utc(review.started_at)
+    if started is None:
+        return 0.0
+    elapsed = (now - started).total_seconds() / 60.0
+    return min(max(elapsed, 0.0), SEGMENT_CAP_MINUTES)
+
+
+def elapsed_minutes(review: Review | None, now: datetime | None = None) -> float:
+    """Everything spent so far: the stopped segments plus the running one, one decimal."""
+    if review is None:
+        return 0.0
+    total = (review.minutes or 0.0) + _segment_minutes(review, now or _now())
+    return round(total, 1)
+
+
+def review_for(session: Session, conversion: Conversion, code: str) -> Review | None:
+    return session.scalars(
+        select(Review).where(
+            Review.conversion_id == conversion.id,
+            Review.reviewer_code == code,
+            Review.mode == HINDA,
+        )
+    ).first()
+
+
+def open_review(session: Session, conversion: Conversion, code: str) -> Review:
+    """Start the clock on the first visit, or carry on an already running one.
+
+    Called every time the page is opened, so it must be idempotent: a reviewer who
+    refreshes twice has not started twice and must not lose the minutes already run. A
+    review the reviewer *stopped* is left stopped - reloading the page to look something
+    up must not quietly start billing them again. Resuming is `resume_review`, which is
+    a button they press.
+    """
+    now = _now()
+    review = review_for(session, conversion, code)
+    if review is None:
+        review = Review(
+            conversion_id=conversion.id,
+            reviewer_code=code,
+            mode=HINDA,
+            started_at=now,
+        )
+        session.add(review)
+        session.flush()
+        return review
+
+    if review.ended_at is None and _segment_minutes(review, now) >= SEGMENT_CAP_MINUTES:
+        # An abandoned segment is banked at the cap rather than left to grow, so a tab
+        # forgotten overnight does not become nine hours of review.
+        review.minutes = round((review.minutes or 0.0) + SEGMENT_CAP_MINUTES, 1)
+        review.started_at = now
+        session.flush()
+    return review
+
+
+def resume_review(session: Session, conversion: Conversion, code: str) -> Review:
+    """Carry on after a stop: a new segment on top of the banked minutes."""
+    review = open_review(session, conversion, code)
+    if review.ended_at is not None:
+        review.started_at = _now()
+        review.ended_at = None
+        session.flush()
+    return review
+
+
+def close_review(session: Session, conversion: Conversion, code: str) -> Review | None:
+    """Stop the clock and bank the running segment. Idempotent."""
+    review = review_for(session, conversion, code)
+    if review is None:
+        return None
+    now = _now()
+    if review.ended_at is None:
+        review.minutes = round((review.minutes or 0.0) + _segment_minutes(review, now), 1)
+        review.ended_at = now
+        session.flush()
+    return review
+
+
+def reviews_by_reviewer(session: Session, conversion: Conversion) -> dict[str, Review]:
+    """Every reviewer's timer, for the author's own views and the research export."""
+    rows = session.scalars(
+        select(Review).where(Review.conversion_id == conversion.id, Review.mode == HINDA)
+    )
+    return {row.reviewer_code: row for row in rows if row.reviewer_code}

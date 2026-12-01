@@ -67,6 +67,7 @@ def hinda_context(session: Session, conversion: Conversion, code: str) -> dict:
     """
     requirements = reviewing.visible_requirements(session, conversion)
     segments = reviewing.segments(session, conversion)
+    review = reviewing.open_review(session, conversion, code)
     return {
         "conversions": _sidebar(session),
         "selected": conversion,
@@ -87,6 +88,8 @@ def hinda_context(session: Session, conversion: Conversion, code: str) -> dict:
         "missing_notes": reviewing.missing_notes(session, conversion, code),
         "max_missing_chars": reviewing.MAX_MISSING_CHARS,
         "missing_error": None,
+        "review": review,
+        "minutes": reviewing.elapsed_minutes(review),
     }
 
 
@@ -280,3 +283,50 @@ def delete_missing_note(request: Request, note_id: int, session: Session = Depen
         raise HTTPException(status_code=404, detail="Märkust ei leitud")
     conversion = _get_conversion(session, conversion_id)
     return _missing_response(request, session, conversion, code)
+
+
+# --- the timer -------------------------------------------------------------------------
+
+
+def _timer_response(request: Request, session: Session, conversion: Conversion, code: str):
+    review = reviewing.review_for(session, conversion, code)
+    return render(
+        request,
+        "partials/hinda_timer.html",
+        {
+            "conversion": conversion,
+            "reviewer_mode": True,
+            "reviewer_code": code,
+            "review": review,
+            "minutes": reviewing.elapsed_minutes(review),
+        },
+    )
+
+
+def _timer_endpoint(request: Request, session: Session, conversion_id: int, action):
+    conversion = _get_conversion(session, conversion_id)
+    code = reviewer_code(request)
+    if not code:
+        return Response(
+            status_code=200, headers={"HX-Redirect": f"/k/{conversion.id}/hinda"}
+        )
+    if action is not None:
+        action(session, conversion, code)
+    return _timer_response(request, session, conversion, code)
+
+
+@router.get("/k/{conversion_id}/hinda/aeg")
+def review_time(request: Request, conversion_id: int, session: Session = Depends(get_db)):
+    """Polled by the page so a running timer is visible without any custom JavaScript -
+    the same idiom the conversion status block already uses."""
+    return _timer_endpoint(request, session, conversion_id, None)
+
+
+@router.post("/k/{conversion_id}/hinda/lopeta")
+def end_review(request: Request, conversion_id: int, session: Session = Depends(get_db)):
+    return _timer_endpoint(request, session, conversion_id, reviewing.close_review)
+
+
+@router.post("/k/{conversion_id}/hinda/jatka")
+def continue_review(request: Request, conversion_id: int, session: Session = Depends(get_db)):
+    return _timer_endpoint(request, session, conversion_id, reviewing.resume_review)
