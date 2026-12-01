@@ -203,6 +203,25 @@ FIXED_CORE_XML = (
 )
 
 
+# openpyxl writes its own version into app.xml ("Openpyxl 3.1.5"), which is the last
+# mutable fingerprint left in the package: it would change the output bytes on a
+# dependency bump, for a file whose whole point is to look like every other file in the
+# packet. Rewriting the entry in place keeps [Content_Types].xml and every rel valid,
+# where dropping entries would not.
+FIXED_APP_XML = (
+    b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    b"<Properties "
+    b'xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">'
+    b"<Application>Microsoft Excel</Application>"
+    b"</Properties>"
+)
+
+FIXED_ENTRIES = {
+    "docProps/core.xml": FIXED_CORE_XML,
+    "docProps/app.xml": FIXED_APP_XML,
+}
+
+
 def _normalise_archive(payload: bytes) -> bytes:
     """Make the file byte-stable.
 
@@ -214,7 +233,7 @@ def _normalise_archive(payload: bytes) -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
         for name in source.namelist():
-            data = FIXED_CORE_XML if name == "docProps/core.xml" else source.read(name)
+            data = FIXED_ENTRIES.get(name) or source.read(name)
             info = zipfile.ZipInfo(name, date_time=(2000, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o600 << 16

@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app import research, settings_store
+from app import blinding, research, settings_store
 from app.blinding import ascii_filename
 from app.db import get_db
 from app.excel import research_export
@@ -78,5 +78,10 @@ def clean_variant(conversion_id: int, variant: str, session: Session = Depends(g
     except research.VariantUnavailable as exc:
         # The resource genuinely does not exist yet, and the message says which arm.
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    name = f"TK_{ascii_filename(conversion.mmr_id)}_{variant}.xlsx"
+    arm, kind = research.VARIANT_ARM_CODE[variant]
+    # Get-or-create, so re-downloading a file never renames it under a half-filled
+    # scoring sheet. The code is never printed in the UI: that would let the author
+    # rebuild the key by reading the screen.
+    code = blinding.code_for(session, conversion.id, arm, kind)
+    name = blinding.blinded_filename(conversion.mmr_id, code)
     return _download(payload, name, XLSX_MEDIA_TYPE)

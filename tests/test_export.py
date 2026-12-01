@@ -172,6 +172,30 @@ def test_workbook_metadata_is_stripped():
     assert "2000-01-01T00:00:00Z" in core
 
 
+def test_the_application_properties_carry_no_openpyxl_version():
+    """The version string was the last mutable fingerprint in the package: it would
+    change the exported bytes on a dependency bump, for files whose whole point is to
+    look like each other in a blinded packet."""
+    import zipfile
+
+    payload = clean_export.to_bytes(rows())
+    app_xml = zipfile.ZipFile(io.BytesIO(payload)).read("docProps/app.xml").decode()
+    assert "Openpyxl" not in app_xml
+    assert "openpyxl" not in app_xml
+    assert "<Application>Microsoft Excel</Application>" in app_xml
+
+
+def test_the_template_s_own_provenance_does_not_survive_into_an_export():
+    """The blank template ships docProps/custom.xml, customXml items and a Company. A
+    blinded file must not say where it came from."""
+    import zipfile
+
+    payload = clean_export.to_bytes(rows())
+    names = zipfile.ZipFile(io.BytesIO(payload)).namelist()
+    assert not [name for name in names if name.startswith("customXml/")]
+    assert "docProps/custom.xml" not in names
+
+
 def test_export_is_byte_stable():
     """A blinded packet must not carry the moment each file was produced."""
     first = clean_export.to_bytes(rows())
