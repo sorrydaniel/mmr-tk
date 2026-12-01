@@ -167,9 +167,13 @@ async def create(
     return RedirectResponse(f"/k/{conversion.id}", status_code=303)
 
 
-@router.get("/k/{conversion_id}")
-def show(request: Request, conversion_id: int, session: Session = Depends(get_db)):
-    conversion = _get_conversion(session, conversion_id)
+def page_context(session: Session, conversion: Conversion) -> dict:
+    """Everything conversion.html needs.
+
+    Extracted so the research router can re-render this page with an upload error,
+    rather than inventing a second way to report one.
+    """
+    conversion_id = conversion.id
     requirements = _active_requirements(session, conversion_id)
     segments = _segments(session, conversion_id)
     if not segments:
@@ -188,28 +192,31 @@ def show(request: Request, conversion_id: int, session: Session = Depends(get_db
     segment_text_by_sid = {seg.sid: seg.text for seg in segments}
     diffs = {req.id: changed_fields(req) for req in requirements}
 
-    return render(
-        request,
-        "conversion.html",
-        {
-            "conversions": _sidebar(session),
-            "selected": conversion,
-            "conversion": conversion,
-            "requirements": requirements,
-            "segments": segments,
-            "segment_text": segment_text_by_sid,
-            "diffs": diffs,
-            "run": _latest_run(session, conversion_id),
-            "too_long": len(segments) > MAX_SEGMENTS,
-            "max_segments": MAX_SEGMENTS,
-            "methods": VERIF_METHODS,
-            "stages": VERIF_STAGES,
-            "classifications": CLASSIFICATIONS,
-            "variants": research.VARIANTS,
-            "variant_labels": research.VARIANT_LABELS,
-            "variant_reasons": research.variant_reasons(session, conversion),
-        },
-    )
+    return {
+        "conversions": _sidebar(session),
+        "selected": conversion,
+        "conversion": conversion,
+        "requirements": requirements,
+        "segments": segments,
+        "segment_text": segment_text_by_sid,
+        "diffs": diffs,
+        "run": _latest_run(session, conversion_id),
+        "too_long": len(segments) > MAX_SEGMENTS,
+        "max_segments": MAX_SEGMENTS,
+        "methods": VERIF_METHODS,
+        "stages": VERIF_STAGES,
+        "classifications": CLASSIFICATIONS,
+        "variants": research.VARIANTS,
+        "variant_labels": research.VARIANT_LABELS,
+        "variant_reasons": research.variant_reasons(session, conversion),
+        "manual_import": research.latest_manual_import(session, conversion),
+    }
+
+
+@router.get("/k/{conversion_id}")
+def show(request: Request, conversion_id: int, session: Session = Depends(get_db)):
+    conversion = _get_conversion(session, conversion_id)
+    return render(request, "conversion.html", page_context(session, conversion))
 
 
 @router.post("/k/{conversion_id}/kustuta")

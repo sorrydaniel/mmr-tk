@@ -12,17 +12,19 @@ import io
 import random
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import RedirectResponse, StreamingResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app import blinding, research, settings_store
 from app.blinding import ascii_filename
+from app.config import MAX_UPLOAD_BYTES
 from app.db import get_db
 from app.excel import packet as packet_builder
-from app.excel import research_export
-from app.models import Conversion
+from app.excel import research_export, tk_import
+from app.models import Conversion, ManualImport
+from app.routers.conversions import page_context
 from app.web import render
 
 router = APIRouter()
@@ -227,3 +229,65 @@ async def packet_key(request: Request, session: Session = Depends(get_db)):
     payload = blinding.key_csv(entries, seed=seed)
     name = f"VOTI_pimehindamine_{_stamp()}.csv"
     return _download(payload.encode("utf-8"), name, CSV_MEDIA_TYPE)
+
+
+# --- arm A: the hand-written TK --------------------------------------------------------
+
+
+async def _uploaded_bytes(upload: UploadFile | None) -> tuple[bytes | None, str | None]:
+    if upload is None or not upload.filename:
+        return None, "Vali .xlsx fail."
+    data = await upload.read()
+    if len(data) > MAX_UPLOAD_BYTES:
+        return None, "Fail on suurem kui 5 MB."
+    if not data:
+        return None, "Fail on tühi."
+    return data, None
+
+
+def _page_with_error(request: Request, session: Session, conversion: Conversion, **extra):
+    context = page_context(session, conversion)
+    context.update(extra)
+    return render(request, "conversion.html", context, status_code=400)
+
+
+@router.post("/k/{conversion_id}/impordi")
+async def import_manual_tk(
+    request: Request,
+    conversion_id: int,
+    session: Session = Depends(get_db),
+    upload: UploadFile | None = File(None),
+):
+    """Arm A enters the study here: a TK a human wrote in the official Excel template.
+
+    It is stored as parsed rows rather than as a file, so it leaves through the same
+    exporter as arm B - which is what makes every file in the blinded packet carry the
+    same fonts, widths and fingerprint.
+    """
+    conversion = _get_conversion(session, conversion_id)
+    data, error = await _uploaded_bytes(upload)
+    if error is None:
+        try:
+            parsed = tk_import.parse(data)
+        except tk_import.UnsupportedTk as exc:
+            error = str(exc)
+    if error:
+        return _page_with_error(request, session, conversion, import_error=error)
+
+    record = ManualImport(
+        conversion_id=conversion.id,
+        filename=upload.filename[:300],
+        rows_parsed=len(parsed.rows),
+        warnings="\n".join(parsed.warnings) or None,
+        rows=parsed.rows,
+    )
+    session.add(record)
+    session.flush()
+
+    # The first import is when arm A entered the study; re-importing a corrected file
+    # does not move that date, because the 7-day gap and the answer key are measured
+    # against when the human work arrived.
+    if conversion.arm_a_imported_at is None:
+        conversion.arm_a_imported_at = record.imported_at
+    session.flush()
+    return RedirectResponse(f"/k/{conversion.id}", status_code=303)
