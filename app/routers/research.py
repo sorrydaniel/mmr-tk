@@ -17,13 +17,13 @@ from fastapi.responses import RedirectResponse, StreamingResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app import blinding, research, settings_store
+from app import blinding, research, settings_store, study
 from app.blinding import ascii_filename
 from app.config import MAX_UPLOAD_BYTES
 from app.db import get_db
 from app.excel import packet as packet_builder
 from app.excel import research_export, tk_import
-from app.models import Conversion, ManualImport
+from app.models import AnswerKey, Conversion, ManualImport
 from app.routers.conversions import page_context
 from app.web import render
 
@@ -289,5 +289,63 @@ async def import_manual_tk(
     # against when the human work arrived.
     if conversion.arm_a_imported_at is None:
         conversion.arm_a_imported_at = record.imported_at
+    session.flush()
+    # An arm appearing can turn an answer key late, so the flag is re-evaluated here
+    # rather than only at upload.
+    study.refresh_key_flag(session, conversion)
+    return RedirectResponse(f"/k/{conversion.id}", status_code=303)
+
+
+# --- the answer key --------------------------------------------------------------------
+
+
+@router.post("/k/{conversion_id}/vastusevoti")
+async def upload_answer_key(
+    request: Request,
+    conversion_id: int,
+    session: Session = Depends(get_db),
+    upload: UploadFile | None = File(None),
+):
+    """The scoring reference, written while sanitising the MMR, before either arm.
+
+    Locked once uploaded, and recorded rather than stored: the key is the author's own
+    artefact and its content belongs outside the app, while its existence and its
+    timestamp are what the study needs. That also keeps phase 2 free of a migration
+    against a database that may already hold study data.
+    """
+    conversion = _get_conversion(session, conversion_id)
+    existing = study.answer_key(session, conversion)
+    if existing is not None:
+        return _page_with_error(
+            request,
+            session,
+            conversion,
+            key_error=(
+                "Vastuste võti on lukus ja seda ei saa asendada – see on uuringu ankur. "
+                f"Üles laaditud {existing.filename} ({existing.uploaded_at:%d.%m.%Y %H:%M})."
+            ),
+        )
+
+    data, error = await _uploaded_bytes(upload)
+    if error is None:
+        try:
+            parsed = tk_import.parse(data)
+        except tk_import.UnsupportedTk as exc:
+            error = (
+                f"{exc} Vastuste võti loetakse sisse sama RKIK mallina, "
+                "et ridade arv oleks võrreldav."
+            )
+    if error:
+        return _page_with_error(request, session, conversion, key_error=error)
+
+    key = AnswerKey(
+        conversion_id=conversion.id,
+        filename=upload.filename[:300],
+        rows_parsed=len(parsed.rows),
+        locked=True,
+    )
+    session.add(key)
+    session.flush()
+    key.timing_violation = study.key_is_late(key, conversion)
     session.flush()
     return RedirectResponse(f"/k/{conversion.id}", status_code=303)

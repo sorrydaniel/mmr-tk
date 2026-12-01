@@ -162,4 +162,47 @@
   </p>
 </section>
 
+<section class="mt-5 rounded-xl border border-slate-200 bg-white p-5">
+  <h3 class="text-sm font-semibold text-slate-800">Vastuste võti</h3>
+  <p class="mt-1 text-xs text-slate-500">
+    Hindamise alus, mis kirjutatakse MMR-i saniteerimise ajal – enne mõlemat haru.
+    Faili ennast ei salvestata: kirja läheb nimi, aeg, ridade arv ja lukk.
+  </p>
+
+  {% if key_error %}
+    <p class="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ key_error }}</p>
+  {% endif %}
+
+  {% if answer_key %}
+    <p class="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-700">
+      <span class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">{{ answer_key.filename }}</span>
+      <span>{{ answer_key.rows_parsed }} rida</span>
+      <span>{{ answer_key.uploaded_at | et_datetime }}</span>
+      {% if answer_key.locked %}
+        <span class="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">lukus</span>
+      {% endif %}
+    </p>
+    {% if answer_key.timing_violation %}
+      <p class="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+        <strong class="font-semibold">Võti ei ole mõlemast harust varasem.</strong>
+        See on uurimisandmetes märgitud. Võti, mis laaditi üles pärast haru valmimist,
+        ei ole enam ennustus – seda tuleb tulemusi tõlgendades arvestada.
+      </p>
+    {% endif %}
+  {% else %}
+    <form method="post" action="/k/{{ conversion.id }}/vastusevoti" enctype="multipart/form-data"
+          class="mt-3 flex flex-wrap items-center gap-3">
+      <input name="upload" type="file" accept=".xlsx" required
+             class="block text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-sm file:text-slate-700 hover:file:bg-slate-200">
+      <button type="submit"
+              class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+        Laadi vastuste võti (.xlsx)
+      </button>
+    </form>
+    <p class="mt-2 text-xs text-slate-500">
+      Pärast üleslaadimist on võti lukus ja seda ei saa asendada.
+    </p>
+  {% endif %}
+</section>
+
 {% endblock %}

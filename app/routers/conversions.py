@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app import research, runner
+from app import research, runner, study
 from app.blinding import ascii_filename as _ascii_filename
 from app.config import MAX_SEGMENTS, MAX_UPLOAD_BYTES
 from app.db import get_db
@@ -210,6 +210,7 @@ def page_context(session: Session, conversion: Conversion) -> dict:
         "variant_labels": research.VARIANT_LABELS,
         "variant_reasons": research.variant_reasons(session, conversion),
         "manual_import": research.latest_manual_import(session, conversion),
+    "answer_key": study.answer_key(session, conversion),
     }
 
 

@@ -23,7 +23,7 @@ from datetime import datetime
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
-from app import settings_store
+from app import settings_store, study
 from app.excel.clean_export import (
     ExportRow,
     rows_from_requirements,
@@ -246,6 +246,15 @@ def overview(session: Session, conversion: Conversion, rows: list[ResearchRow]) 
         ("esimene_mudeli_kaivitus", _iso(conversion.first_llm_run_at)),
         ("vahe_paevades", _text(conversion.order_gap_days)),
         ("jarjekorra_rikkumine", _bool(conversion.order_violation)),
+    ]
+
+    key = study.answer_key(session, conversion)
+    out += [
+        ("vastuste_voti", key.filename if key else ""),
+        ("voti_uleslaaditud", _iso(key.uploaded_at) if key else ""),
+        ("voti_ridu", str(key.rows_parsed) if key else ""),
+        ("voti_lukus", _bool(key.locked) if key else "ei"),
+        ("voti_ajarikkumine", _bool(key.timing_violation) if key else "ei"),
     ]
 
     if run is not None:
