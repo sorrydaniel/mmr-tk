@@ -18,7 +18,10 @@ identify who said a row was wrong.
 
 from __future__ import annotations
 
+import csv
+import io
 import re
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -424,3 +427,191 @@ def show_hints(session: Session) -> bool:
         settings_store.get(session, settings_store.HINDA_SHOW_HINTS).strip().lower()
         in TRUE_VALUES
     )
+
+
+# --- the per-reviewer research export --------------------------------------------------
+#
+# One line per (requirement, reviewer), which is the shape inter-rater agreement is
+# computed from: a reviewer who said nothing about a row is a cell in that matrix, not a
+# missing row, so unflagged pairs are written too.
+#
+# The missing notes ride in the same file as lines of their own rather than in a second
+# download, because they are the same reviewer's judgement about the same draft and an
+# analysis that has to join two files will eventually join them wrong. `rida_tuup`
+# separates them, and the three column names phase 2 reserved in the comparison CSV
+# (`lipp`, `lipu_markus`, `hindaja_kood`) are reused here, where one line can finally
+# carry one reviewer's verdict.
+
+ROW_REQUIREMENT = "noue"
+ROW_MISSING = "puuduv_noue"
+
+# The "flag" of a Puuduv nõue line: the reviewer's verdict is that a requirement is
+# absent, so the row it refers to has no id and its text is the note.
+MISSING_FLAG = "PUUDUV_NOUE"
+
+REVIEW_CSV_COLUMNS = (
+    "rida_tuup",
+    "conversion_id",
+    "mmr_id",
+    "hindaja_kood",
+    "requirement_id",
+    "rida",
+    "kategooria",
+    "kirjeldus",
+    "klass",
+    "ebaselge",
+    "kustutatud",
+    "lisatud_kasitsi",
+    "lipp",
+    "lipu_markus",
+    "lipu_aeg",
+    "hindaja_minutid",
+    "hindaja_alustatud",
+    "hindaja_lopetatud",
+    "hindaja_lippe",
+    "hindaja_puuduvaid",
+)
+
+
+@dataclass
+class ReviewerRecord:
+    """One reviewer's whole contribution to one conversion."""
+
+    code: str
+    review: Review | None = None
+    flags: dict[int, RequirementFlag] = field(default_factory=dict)
+    notes: list[MissingNote] = field(default_factory=list)
+
+    @property
+    def flag_count(self) -> int:
+        """Deliberate judgements only: a row carrying nothing but a note is not a flag."""
+        return sum(1 for entry in self.flags.values() if entry.flag)
+
+    @property
+    def minutes(self) -> float:
+        return elapsed_minutes(self.review)
+
+    @property
+    def running(self) -> bool:
+        return self.review is not None and self.review.ended_at is None
+
+
+def reviewer_records(session: Session, conversion: Conversion) -> list[ReviewerRecord]:
+    """Every reviewer of this conversion, in code order. The author's view, not a
+    reviewer's: nothing that renders for a reviewer may call this."""
+    reviews = reviews_by_reviewer(session, conversion)
+    notes = missing_notes_by_reviewer(session, conversion)
+    return [
+        ReviewerRecord(
+            code=code,
+            review=reviews.get(code),
+            flags=flags_for(session, conversion, code),
+            notes=notes.get(code, []),
+        )
+        for code in reviewer_codes(session, conversion)
+    ]
+
+
+def _one_line(value: str) -> str:
+    """Same normalisation as the comparison CSV: a scoring file is read by eye as much as
+    by script, and prose is reproduced faithfully in the research workbook instead."""
+    return " ".join((value or "").split())
+
+
+def _iso(value: datetime | None) -> str:
+    return study.utc(value).isoformat() if value else ""
+
+
+def _bool(value) -> str:
+    return "jah" if value else "ei"
+
+
+def _export_requirements(
+    session: Session, conversion: Conversion, records: list[ReviewerRecord]
+) -> list[Requirement]:
+    """The rows the matrix is built over: the draft as reviewed, plus any row a reviewer
+    flagged that has since been soft-deleted.
+
+    Dropping a flagged-then-deleted row would throw away a judgement that was actually
+    made - and it is the most interesting kind, since the author agreed with it.
+    """
+    rows = {
+        requirement.id: requirement
+        for requirement in visible_requirements(session, conversion)
+    }
+    flagged = {flag_id for record in records for flag_id in record.flags}
+    for requirement_id in sorted(flagged - rows.keys()):
+        requirement = session.get(Requirement, requirement_id)
+        if requirement is not None:
+            rows[requirement_id] = requirement
+    return sorted(rows.values(), key=lambda row: (row.order, row.id))
+
+
+def review_rows(session: Session, conversion: Conversion) -> list[dict]:
+    """One dict per CSV line, in reviewer order then row order."""
+    records = reviewer_records(session, conversion)
+    requirements = _export_requirements(session, conversion, records)
+
+    out: list[dict] = []
+    for record in records:
+        shared = {
+            "conversion_id": conversion.id,
+            "mmr_id": conversion.mmr_id,
+            "hindaja_kood": record.code,
+            "hindaja_minutid": f"{record.minutes:.1f}",
+            "hindaja_alustatud": _iso(record.review.started_at) if record.review else "",
+            "hindaja_lopetatud": _iso(record.review.ended_at) if record.review else "",
+            "hindaja_lippe": record.flag_count,
+            "hindaja_puuduvaid": len(record.notes),
+        }
+
+        for requirement in requirements:
+            entry = record.flags.get(requirement.id)
+            out.append(
+                {
+                    **shared,
+                    "rida_tuup": ROW_REQUIREMENT,
+                    "requirement_id": requirement.id,
+                    "rida": requirement.order,
+                    "kategooria": _one_line(requirement.category),
+                    "kirjeldus": _one_line(requirement.description),
+                    "klass": requirement.classification,
+                    "ebaselge": _bool(requirement.uncertain),
+                    "kustutatud": _bool(requirement.deleted),
+                    "lisatud_kasitsi": _bool(requirement.added_by_hand),
+                    "lipp": (entry.flag if entry and entry.flag else ""),
+                    "lipu_markus": _one_line(entry.note if entry and entry.note else ""),
+                    "lipu_aeg": _iso(entry.updated_at) if entry else "",
+                }
+            )
+
+        for note in record.notes:
+            out.append(
+                {
+                    **shared,
+                    "rida_tuup": ROW_MISSING,
+                    "requirement_id": "",
+                    "rida": "",
+                    "kategooria": "",
+                    "kirjeldus": "",
+                    "klass": "",
+                    "ebaselge": "",
+                    "kustutatud": "",
+                    "lisatud_kasitsi": "",
+                    "lipp": MISSING_FLAG,
+                    "lipu_markus": _one_line(note.text),
+                    "lipu_aeg": _iso(note.created_at),
+                }
+            )
+    return out
+
+
+def review_csv(rows: list[dict]) -> str:
+    """Semicolon-separated with a UTF-8 BOM, like every other CSV the study produces:
+    the author opens these in Excel, which guesses the wrong encoding without one."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=";", lineterminator="\n")
+    writer.writerow(REVIEW_CSV_COLUMNS)
+    for row in rows:
+        writer.writerow([row.get(column, "") for column in REVIEW_CSV_COLUMNS])
+    return "\ufeff" + buffer.getvalue()

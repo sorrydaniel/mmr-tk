@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app import aspects, research, runner, study
+from app import aspects, research, reviewing, runner, study
 from app.blinding import ascii_filename as _ascii_filename
 from app.config import MAX_SEGMENTS, MAX_UPLOAD_BYTES
 from app.db import get_db
@@ -220,6 +220,9 @@ def page_context(session: Session, conversion: Conversion) -> dict:
         # Phase 3, and the author's own view only: a reviewer told which aspects the
         # app already suspects is no longer judging the draft on its merits (SPEC s15).
         "aspects": aspects.for_conversion(session, conversion),
+        # Part 2's own record, for the author only. Reviewers are identified by code and
+        # counted, never quoted at each other.
+        "reviewer_records": reviewing.reviewer_records(session, conversion),
         "aspect_states": aspects.STATE_LABELS,
         "aspect_missing_state": aspects.MISSING_FROM_TK,
         "aspect_absent_state": aspects.ABSENT_EVERYWHERE,

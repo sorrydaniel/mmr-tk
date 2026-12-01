@@ -9,11 +9,14 @@ work?" a question about one file.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
+import io
+
 from app import reviewing
+from app.blinding import ascii_filename
 from app.db import get_db
 from app.models import Conversion, MissingNote, Requirement
 from app.web import SESSION_REVIEWER_KEY, render, session_of
@@ -327,3 +330,24 @@ def end_review(request: Request, conversion_id: int, session: Session = Depends(
 @router.post("/k/{conversion_id}/hinda/jatka")
 def continue_review(request: Request, conversion_id: int, session: Session = Depends(get_db)):
     return _timer_endpoint(request, session, conversion_id, reviewing.resume_review)
+
+
+# --- the per-reviewer research export --------------------------------------------------
+
+
+@router.get("/k/{conversion_id}/hinnangud.csv")
+def review_csv(conversion_id: int, session: Session = Depends(get_db)):
+    """One line per (requirement, reviewer), plus each reviewer's missing notes and
+    minutes: the shape inter-rater agreement is computed from.
+
+    The author's artefact, so it is linked from the conversion page and from nowhere a
+    reviewer can see.
+    """
+    conversion = _get_conversion(session, conversion_id)
+    payload = reviewing.review_csv(reviewing.review_rows(session, conversion))
+    name = f"hinnangud_{ascii_filename(conversion.mmr_id)}.csv"
+    return StreamingResponse(
+        io.BytesIO(payload.encode("utf-8")),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
