@@ -8,12 +8,12 @@ work?" a question about one file.
 
 from __future__ import annotations
 
+import io
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
-
-import io
 
 from app import reviewing
 from app.blinding import ascii_filename

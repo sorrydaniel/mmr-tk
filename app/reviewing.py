@@ -28,7 +28,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import settings_store, study
-
 from app.models import (
     FLAG_VALUES,
     Conversion,

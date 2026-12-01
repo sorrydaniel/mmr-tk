@@ -61,14 +61,22 @@ Done. Phase 3 can start as soon as Part 1 drafts exist.
 
 ## Phase 3 — Part 2, three engineers
 
-- [ ] Hinda mode: read-only cells, anonymous reviewer code in session
-- [ ] `RequirementFlag` keyed `(requirement, reviewer_code)`; each reviewer sees only their own
-- [ ] Flag UI: empty / `vale` / `vajab muutmist` + optional short note
-- [ ] `Puuduv nõue` → `MissingNote` per reviewer, never a TK row
-- [ ] Timer per `(conversion, reviewer_code)`, minutes to one decimal
-- [ ] `hinda_show_hints` (default true): shows numbered MMR, source links, uncertain highlight; hides `category_source`, `classification_signal`, missing-aspects, run metadata, other reviewers
-- [ ] Missing-aspects panel: red (MMR mentions, TK does not — labelled `heuristiline`, matching segment stored) vs grey (neither)
-- [ ] Research export: one line per `(requirement, reviewer)` + missing notes + minutes per reviewer, for inter-rater agreement
+Done. Code only, as planned: no migration and no model change, because the deployment
+database holds study data by now.
+
+- [x] Hinda mode: read-only cells, anonymous reviewer code in session
+- [x] `RequirementFlag` keyed `(requirement, reviewer_code)`; each reviewer sees only their own
+- [x] Flag UI: empty / `vale` / `vajab muutmist` + optional short note
+- [x] `Puuduv nõue` → `MissingNote` per reviewer, never a TK row
+- [x] Timer per `(conversion, reviewer_code)`, minutes to one decimal
+- [x] `hinda_show_hints` (default true): shows numbered MMR, source links, uncertain highlight; hides `category_source`, `classification_signal`, missing-aspects, run metadata, other reviewers
+- [x] Missing-aspects panel: red (MMR mentions, TK does not — labelled `heuristiline`, matching segment stored) vs grey (neither)
+- [x] Research export: one line per `(requirement, reviewer)` + missing notes + minutes per reviewer, for inter-rater agreement
+
+> **Not covered by tests:** nothing that the browser does. The flag cell, the missing-note
+> form and the timer are exercised over HTTP, which is what the endpoints promise, but the
+> HTMX wiring itself — that a change event on the select really posts the note beside it —
+> is verified only by reading the templates until Part 2 is run with a real reviewer.
 
 ---
 
@@ -93,3 +101,9 @@ Done. Phase 3 can start as soon as Part 1 drafts exist.
 - Per-user accounts. Nothing hard-codes a single user, so this is a migration plus a login
   change, not a rewrite.
 - Whether `MOTS` needs its own verification mapping column (currently copies `COTS`).
+- The 240-minute cap on an abandoned review segment is a guess. It is a data-quality
+  guard, not a measurement, and `started_at` / `ended_at` are in the export for anyone who
+  wants to re-derive the minutes differently.
+- A reviewer's own `Puuduv nõue` can be deleted, a flag can be re-set, and neither keeps a
+  history. Part 2 measures the judgement a reviewer arrived at, not how they got there; an
+  edit trail would need a table, and phase 3 ships without a migration.

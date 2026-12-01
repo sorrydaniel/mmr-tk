@@ -44,7 +44,7 @@ procurement tool.
 |---|---|---|
 | **1** | Login, segmentation, conversion (background, mock + LLM), raw snapshot, Paranda mode with edit diff, classification rules, I block, categories, verification mapping, clean TK export with classification colours, run log + CSV, Settings, tests, DB error page, `/health` | Must deploy and work; it is the course deliverable |
 | **2** | Research export, blinded packet + key CSV, manual TK import, answer-key artefact, order flags | Part 1 research tooling |
-| **3** | Hinda mode, `RequirementFlag`, `MissingNote`, per-reviewer timers, missing-aspects panel | Part 2 cannot start until Part 1 drafts exist |
+| **3** | Hinda mode, `RequirementFlag`, `MissingNote`, per-reviewer timers, missing-aspects panel, the per-reviewer export | Part 2 cannot start until Part 1 drafts exist |
 
 **All tables for phases 1–3 are created, empty, in the initial Alembic migration**, so later
 phases are code-only and never migrate against a database holding real study data.
@@ -107,6 +107,11 @@ creation, never updated. Same payload fields as `Requirement`.
 **Setting** [1] — `key, value`
 
 **Review** [3] — `id, conversion_id, reviewer_code, mode(PARANDA|HINDA), started_at, ended_at, minutes`
+
+One row per `(conversion, reviewer_code, mode)`. Time arrives in **segments**, because a
+reviewer closes the tab and comes back: `started_at` is the segment currently running,
+`ended_at` is when the last one was stopped, and `minutes` is the accumulated total of the
+stopped ones. See §15.
 
 **RequirementFlag** [3] — `id, requirement_id, reviewer_code, flag(null|VALE|VAJAB_MUUTMIST), note, created_at`
 
@@ -333,9 +338,26 @@ Two distinct outcomes per aspect, because the prompt forbids inventing anything 
 - **Grey** — neither mentions it. Advice to the engineer: the MMR is incomplete and a row may
   be added by hand.
 
+A third outcome exists and is simply not one of the two the panel is for: the aspect is
+**covered**, because a requirement mentions it. It is shown as a muted chip so the panel
+reads as a complete checklist rather than a list of problems.
+
 Aspects and stems live in Settings, matched on **stems** because Estonian inflection wrecks
 exact-word matching: `garantii`, `koolit`, `väljaõp`, `hooldu`, `dokumentatsioon`, `varuosa`,
 `tähist`, `markeer`, `silt`, `märgis`, `pakend`, `pakk`, `paigald`, `tarn`.
+
+Settled while implementing:
+
+- The TK side is matched on `description`, `verif_description` and `comments`. **Not
+  `category`**: a category called `Koolitus ja dokumentatsioon` is a heading, not a
+  requirement, and counting it would report an aspect as covered when no row covers it.
+- Only rows still in the draft count. A **soft-deleted row stops covering** its aspect,
+  which turns it red again — correctly, since the row is no longer in the TK.
+- The matching segment is *stored*, not only counted: the research workbook gets an
+  **`Aspektid`** sheet with one line per aspect (`seisund`, the matching sids and their
+  full text, the covering row ids), and `Ülevaade` gets the three counts. A red aspect is
+  only worth reading if the sentence it was read from is beside it.
+- Stems are matched case-insensitively on both sides.
 
 Hidden in Hinda mode.
 
@@ -346,15 +368,44 @@ Hidden in Hinda mode.
 Flag-only review for the three Part 2 engineers.
 
 - Reviewer enters an **anonymous code** (R1, R2, R3) held in the session. **No names stored.**
+  The code is normalised to upper case and must match `[A-Z0-9][A-Z0-9_-]{0,19}` — so `r1`
+  and `R1` are one reviewer, and a name with a space in it is refused with the reason.
+  `Vaheta hindajat` drops the code from the session and nothing else.
 - **Cells are read-only.** Editing is Paranda mode only, or reviewers would overwrite each
   other and destroy the diff.
 - One optional flag per row, one click, three states: empty / `vale` / `vajab muutmist`, plus
   an optional short note. Stored in `RequirementFlag`, keyed `(requirement, reviewer_code)`.
+  Saved immediately on change, like Paranda mode's inline edits.
 - **Each reviewer sees only their own flags.** Three independent judgements per row gives
   inter-rater agreement; three contaminated ones give nothing.
 - `Puuduv nõue` creates a per-reviewer `MissingNote`, **not** a new TK row, so reviewers never
   affect the draft or each other.
 - Timer per `(conversion, reviewer_code)`; minutes stored per reviewer, one decimal.
+
+### Settled while implementing
+
+- **Empty is the absence of a row.** Clearing both the flag and the note deletes the
+  `RequirementFlag`, so the export can tell "said nothing" from a deliberate judgement. A
+  note on its own is kept — a reviewer who is unsure still said something, and it does not
+  count as a flag.
+- Notes are refused rather than truncated: a flag note is capped at 500 characters and a
+  `Puuduv nõue` at 1000, collapsed to one line. A reviewer may delete **their own**
+  missing note (for the typo); another reviewer's is a 404, which is also the answer that
+  does not reveal it exists.
+- **Soft-deleted rows are not shown** and flagging one is a 404: a judgement about a row
+  nobody was shown measures nothing. A row flagged *before* the author deleted it keeps its
+  judgement in the export.
+- The reviewer page is assembled by its own context builder, not by reusing the conversion
+  page's, so run metadata, the research exports and the author's tooling are never in the
+  dict a reviewer's template renders. The sidebar and the mock-mode banner are suppressed in
+  reviewer mode for the same reason.
+- **The timer:** opening the page starts it, and is idempotent — a refresh neither restarts
+  nor duplicates it. `Lõpeta hindamine` banks the running segment into `minutes`; the page
+  then stays stopped, and `Jätka hindamist` starts a new segment, so reloading the page to
+  look something up costs nothing. A segment still open after **240 minutes** is treated as
+  abandoned and banked at that cap, so a tab left open overnight does not become nine hours
+  of review; `started_at` / `ended_at` stay in the export for anyone checking. The displayed
+  value is refreshed by HTMX polling, so there is still no hand-written JavaScript.
 
 ### What Hinda shows and hides
 
@@ -363,7 +414,9 @@ Flag-only review for the three Part 2 engineers.
 - **Shown** — the numbered MMR, source-segment links per row, the `uncertain` highlight with
   its reason. These are part of what Part 2 tests.
 - **Hidden** — `category_source` tags, `classification_signal`, missing-aspects panel, run
-  metadata, anything about other reviewers.
+  metadata (the mock-mode banner included), anything about other reviewers. No setting can
+  reveal any of it: a reviewer told which word triggered the classification has stopped
+  judging the draft and started checking the app's homework.
 
 ---
 
@@ -393,8 +446,32 @@ block, the dropdowns, the print settings and the START sheet all survive.
 
 ### Research copy
 
-Everything: segment ids, uncertain highlighting and reasons, raw vs final, changed fields,
-flags, notes, reviewer codes.
+Everything the clean TK leaves out: segment ids, uncertain highlighting and reasons, raw vs
+final, changed fields. Four sheets — `Ülevaade`, `Nõuded`, `Lõigud` and `Aspektid` (§14).
+
+Its `Nõuded` sheet carries `lipp` / `lipu_märkus` / `hindaja_kood` columns, reserved in
+phase 2 and **deliberately still empty**: that sheet is one line per requirement, and Part 2
+produces three judgements per requirement, which cannot go on one line without picking a
+reviewer. The per-reviewer export below carries them instead, under the same names.
+
+### Per-reviewer export (phase 3)
+
+`hinnangud_<mmr_id>.csv`, one line per **(requirement, reviewer)** — the shape inter-rater
+agreement is computed from, so a pair the reviewer did not flag is an empty cell and not a
+missing line. Otherwise "looked and was content" and "never looked" are the same absence.
+
+- `rida_tuup` separates the two kinds of line: `noue` (a requirement × reviewer cell) and
+  `puuduv_noue` (one of that reviewer's `MissingNote`s, with no `requirement_id`, `lipp` =
+  `PUUDUV_NOUE` and the note as `lipu_markus`). One file rather than two, because they are
+  one reviewer's judgement of one draft and an analysis that has to join two files will
+  eventually join them wrong.
+- Every line carries that reviewer's `hindaja_minutid`, `hindaja_alustatud`,
+  `hindaja_lopetatud`, `hindaja_lippe` and `hindaja_puuduvaid`.
+- A row **flagged and then soft-deleted** keeps its line (`kustutatud = jah`). It is the most
+  interesting flag of all — the one the author agreed with. A row nobody flagged and the
+  author deleted is left out.
+- Semicolon-separated, `\n` terminators, UTF-8 BOM, `jah`/`ei` booleans, ASCII filename —
+  like every other CSV the study produces.
 
 ### Blinded packet (phase 2)
 
@@ -471,7 +548,12 @@ Stored in the DB, seeded on first run.
 Model name · temperature slider 0.0–1.0 step 0.1 · editable system prompt with
 `Taasta vaikimisi` · default category list · verification mapping table
 `(requirement_type, procurement_profile)` · classification fill colours with preview ·
-missing-aspect stems · `hinda_show_hints`.
+export group-row label · missing-aspect stems · `hinda_show_hints`.
+
+The missing-aspect stems are one textarea, one aspect per line, `Nimi: tüvi1, tüvi2`. A
+malformed line is **refused with the reason** rather than skipped — a stem list that quietly
+lost `garantii` would make every TK look complete. An empty box restores the seeded list,
+for the same reason.
 
 ---
 
@@ -496,6 +578,16 @@ invalid · `source_segments` referencing a non-existent id · mock converter · 
 signal rules · verification mapping · row ordering with the I block · xlsx export columns,
 header row 22, data from row 24, classification fills, cleared inherited fills, surviving
 dropdowns · login protection when `APP_PASSWORD` is set · `/health`.
+
+Phase 3 adds: reviewer-code normalisation and refusal · the read-only guarantee (no
+inline-edit endpoint on the page, the draft unchanged after a visit) · one flag per
+`(requirement, reviewer)` with the database constraint itself refusing a second · a reviewer
+reading only their own flags, notes and minutes, under both `hinda_show_hints` settings ·
+`Puuduv nõue` leaving the requirement and snapshot counts untouched and never reaching the
+clean export · the timer's idempotent start, banked segments, resume and abandoned-segment
+cap · what the hints setting does and does not control · the three aspect outcomes, stems
+through Estonian inflection, and the segment stored per red aspect · the per-reviewer export
+being one line per pair including the empty cells.
 
 ---
 
